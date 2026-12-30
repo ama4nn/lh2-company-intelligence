@@ -1,5 +1,14 @@
+# docker compose up web              the dashboard, on http://localhost:8080
+# docker compose run --rm pipeline run    one run from the command line
 services:
+  web:
+    extends: pipeline
+    profiles: !reset []
+    command: serve
+    ports: ["127.0.0.1:8080:8080"]
+
   pipeline:
+    profiles: [cli]
     build: .
     image: lh2-company-intel:dev
     env_file: .env

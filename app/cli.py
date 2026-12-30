@@ -1,8 +1,11 @@
 """Command line: python -m app.cli run   (add --fake-sheet /data/sheet.csv to test offline)"""
 
 import argparse
+import os
 import sys
 from functools import partial
+
+import uvicorn
 
 from app import config, db, evaluate, pipeline
 from app.google_sheet import GoogleGrid
@@ -18,7 +21,12 @@ def main() -> int:
     run.add_argument("--trigger", default="cli")
     test = commands.add_parser("evaluate", help="compare the AI with your own labels")
     test.add_argument("labels", metavar="CSV")
+    commands.add_parser("serve", help="start the API and dashboard")
     args = parser.parse_args()
+    if args.command == "serve":
+        # All interfaces: inside a container the host decides what is reachable.
+        uvicorn.run("app.api:app", host="0.0.0.0", port=int(os.getenv("PORT", "8080")))  # noqa: S104
+        return 0
     try:
         settings = config.load()
         with db.connect(settings.database_url) as conn:

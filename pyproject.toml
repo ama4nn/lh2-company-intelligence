@@ -4,11 +4,13 @@ version = "0.1.0"
 description = "Company-intelligence pipeline: public signals in, evidence-backed fit verdict out"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.120",
     "google-auth>=2.40",
     "httpx>=0.28",
     "playwright>=1.50",
     "psycopg[binary]>=3.2",
     "requests>=2.32",
+    "uvicorn>=0.35",
 ]
 
 [dependency-groups]

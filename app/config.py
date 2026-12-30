@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 SECRET_NAMES = (
     "DATABASE_URL", "GROQ_API_KEY", "GEMINI_API_KEY", "BROWSER_CDP_TOKEN", "GITHUB_TOKEN",
+    "TRIGGER_TOKEN",
 )
 
 
@@ -23,6 +24,9 @@ class Settings:
     gemini_models: tuple[str, ...]
     sheet_id: str = field(repr=False)
     sheet_tab: str
+    runner: str
+    cloud_run_job: str
+    trigger_token: str = field(repr=False)
     claim_minutes: int
     max_per_run: int
     browser_cdp_url: str = field(repr=False)
@@ -45,6 +49,10 @@ def load() -> Settings:
         ),
         sheet_id=os.getenv("SHEET_ID", "").strip(),
         sheet_tab=os.getenv("SHEET_TAB", "").strip(),  # empty = the first tab
+        runner=os.getenv("RUNNER", "local"),  # local or cloud_run
+        # projects/PROJECT/locations/REGION/jobs/NAME
+        cloud_run_job=os.getenv("CLOUD_RUN_JOB", "").strip(),
+        trigger_token=os.getenv("TRIGGER_TOKEN", "").strip(),
         claim_minutes=int(os.getenv("CLAIM_MINUTES", "10")),
         max_per_run=int(os.getenv("MAX_PER_RUN", "15")),
         browser_cdp_url=os.getenv("BROWSER_CDP_URL", "").strip(),

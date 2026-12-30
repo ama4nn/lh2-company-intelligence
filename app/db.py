@@ -26,9 +26,77 @@ def now(conn):
 
 
 def start_run(conn, trigger: str) -> int:
+    """Take over the oldest run queued by the web app, or create a new one."""
+    queued = conn.execute(
+        """UPDATE runs SET status = 'running', started_at = now() WHERE id = (
+             SELECT id FROM runs WHERE status = 'queued' ORDER BY id LIMIT 1
+             FOR UPDATE SKIP LOCKED)
+           RETURNING id"""
+    ).fetchone()
+    if queued:
+        return queued["id"]
     return conn.execute(
         "INSERT INTO runs (trigger) VALUES (%s) RETURNING id", (trigger,)
     ).fetchone()["id"]
+
+
+def request_run(conn, trigger: str, cooldown_seconds: int) -> tuple[str, dict | None]:
+    """Returns ('new', run), ('active', the run already going) or ('cooldown', None)."""
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(727402)")  # two clicks take turns
+        conn.execute(
+            """UPDATE runs SET status = 'failed', finished_at = now(),
+                 error = 'stopped without finishing'
+               WHERE status IN ('queued', 'running') AND started_at < now() - interval '20 min'"""
+        )
+        active = conn.execute(
+            """SELECT * FROM runs WHERE status IN ('queued', 'running')
+               ORDER BY id DESC LIMIT 1"""
+        ).fetchone()
+        if active:
+            return "active", active
+        recent = conn.execute(
+            "SELECT 1 FROM runs WHERE started_at > now() - make_interval(secs => %s) LIMIT 1",
+            (cooldown_seconds,),
+        ).fetchone()
+        if recent:
+            return "cooldown", None
+        return "new", conn.execute(
+            "INSERT INTO runs (trigger, status) VALUES (%s, 'queued') RETURNING *", (trigger,)
+        ).fetchone()
+
+
+def get_run(conn, run_id: int) -> dict | None:
+    return conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,)).fetchone()
+
+
+def recent_runs(conn, limit: int = 8) -> list[dict]:
+    return conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT %s", (limit,)).fetchall()
+
+
+def list_companies(conn) -> list[dict]:
+    """Every judged company with its latest verdict, newest first."""
+    return conn.execute(
+        """SELECT * FROM (
+             SELECT DISTINCT ON (c.id) c.domain, c.name, v.verdict, v.route, v.score,
+               v.confidence, v.updated_at
+             FROM companies c JOIN verdicts v ON v.company_id = c.id
+             ORDER BY c.id, v.updated_at DESC, v.id DESC) latest
+           ORDER BY updated_at DESC LIMIT 500"""
+    ).fetchall()
+
+
+def get_company(conn, domain: str) -> dict | None:
+    company = conn.execute("SELECT * FROM companies WHERE domain = %s", (domain,)).fetchone()
+    if not company:
+        return None
+    signals = conn.execute(
+        """SELECT kind, status, error, fetched_at,
+             jsonb_array_length(payload->'snippets') AS snippets
+           FROM signals WHERE company_id = %s ORDER BY kind""",
+        (company["id"],),
+    ).fetchall()
+    return {"company": company, "signals": signals, "verdict": latest_verdict(conn, company["id"])}
 
 
 def finish_run(conn, run_id: int, status: str, error: str | None = None, summary=None) -> None:

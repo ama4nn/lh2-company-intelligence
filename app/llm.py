@@ -178,7 +178,7 @@ def _json_or_problem(response: httpx.Response) -> dict:
 
 def _parse(text: str, schema: dict) -> dict:
     try:
-        answer = json.loads(text)
+        answer = json.loads(text.replace("\u2011", "-"))  # plain hyphens display properly
     except ValueError as exc:
         raise _Problem("answer was not valid JSON") from exc
     problem = _mismatch(answer, schema)

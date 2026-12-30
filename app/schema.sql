@@ -68,3 +68,8 @@ ALTER TABLE verdicts ADD COLUMN IF NOT EXISTS answer         jsonb;  -- the mode
 ALTER TABLE verdicts ADD COLUMN IF NOT EXISTS updated_at     timestamptz NOT NULL DEFAULT now();
 -- How we found the website, when the row had only a name. NULL means a person gave it.
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS website_source text;
+
+-- Stage 4: the web app queues a run, and the worker picks it up.
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_status_check;
+ALTER TABLE runs ADD CONSTRAINT runs_status_check
+    CHECK (status IN ('queued', 'running', 'completed', 'failed'));

@@ -37,7 +37,8 @@ def test_weaker_evidence_lowers_confidence():
     full = trust(answer())["value"]
     assert trust(answer(), ["website"])["value"] < full
     assert trust(answer(citations=[*GOOD, FAKE]))["value"] < full
-    assert trust(answer(reasoning="It holds 900 million records."))["unsupported_numbers"] == ["900"]
+    invented = trust(answer(reasoning="It holds 900 million records."))
+    assert invented["unsupported_numbers"] == ["900"]
 
 
 def test_hard_limits():
