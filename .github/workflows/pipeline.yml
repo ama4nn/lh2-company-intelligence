@@ -1,0 +1,45 @@
+# Starts the pipeline every 6 hours with nobody clicking anything, then waits for the result.
+# The work itself happens in the deployed app, not on GitHub's machines.
+#
+# Needs a repository variable APP_URL and a repository secret TRIGGER_TOKEN.
+name: Run pipeline
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"  # not on the hour, when GitHub's scheduler is busiest
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pipeline
+
+jobs:
+  run:
+    if: vars.APP_URL != ''  # skipped until the app is deployed
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      APP_URL: ${{ vars.APP_URL }}
+      TRIGGER_TOKEN: ${{ secrets.TRIGGER_TOKEN }}
+    steps:
+      - name: Start a run
+        id: start
+        run: |
+          reply=$(curl --fail-with-body -sS --retry 4 --retry-delay 15 --max-time 90 \
+            -X POST -H "Authorization: Bearer $TRIGGER_TOKEN" "$APP_URL/runs")
+          echo "$reply"
+          echo "id=$(jq -er .run_id <<< "$reply")" >> "$GITHUB_OUTPUT"
+      - name: Wait for it to finish
+        env:
+          RUN_ID: ${{ steps.start.outputs.id }}
+        run: |
+          for _ in $(seq 80); do
+            run=$(curl -sS --retry 3 --max-time 60 "$APP_URL/runs/$RUN_ID")
+            case $(jq -r .status <<< "$run") in
+              completed) jq . <<< "$run" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              failed) jq . <<< "$run"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "The run did not finish in 20 minutes"; exit 1

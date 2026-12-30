@@ -1,0 +1,133 @@
+# Company intelligence for LH2
+
+Add a company to a Google Sheet. The pipeline reads four public sources, stores what it finds, and
+writes back a verdict: is this company worth LH2's outreach, how sure are we, what is the proof, and
+what should we ask next?
+
+| | |
+|---|---|
+| Live app | _to be added after deployment_ |
+| Google Sheet | _to be added_ |
+| Demo video | _to be added_ |
+
+> **Status:** works end to end on a laptop with the real Sheet, database and LLMs. Not deployed yet.
+
+## What "fit" means
+
+LH2 licenses private data from the institutions that own it, and sells datasets, agent environments
+and evaluations to AI teams. So a company can fit in two ways, and each is scored out of 100:
+
+| As a **data partner** | Weight | As a **buyer** | Weight |
+|---|---|---|---|
+| Has private data | 30 | Builds its own AI | 30 |
+| Data is in LH2's areas¹ | 20 | Its AI works in LH2's areas¹ | 20 |
+| Scale and history | 20 | Size of the AI effort | 20 |
+| **Could license the data** | 20 | Buys outside data or experts | 20 |
+| A reason to reach out now | 10 | A reason to reach out now | 10 |
+
+¹ Code, company operations, medical, audio, finance and legal.
+
+- **Verdict:** `strong_fit` from 70, `partial_fit` from 45, otherwise `not_fit`. If there is too
+  little to go on, `insufficient_evidence`.
+- **Route:** `data_partner`, `buyer`, `both` or `none`.
+- **Licensability cap:** a data partner that scores 0 or 1 on licensing cannot be more than
+  `partial_fit`. A hospital software company may hold millions of records that belong to its
+  customers. The buyer side is not affected.
+
+Each score from 0 to 3 has a written meaning in [`app/rubric.py`](app/rubric.py).
+
+## How it works
+
+```mermaid
+flowchart LR
+  S[Google Sheet] --> W[Worker]
+  G[GitHub schedule] --> A[API and dashboard]
+  B[Run now button] --> A
+  A --> W
+  W --> P[Website, with Playwright] & J[Job boards] & N[News] & H[GitHub]
+  P & J & N & H --> D[(Postgres)]
+  D --> L[LLM scores each criterion]
+  L --> C[Code checks quotes, sets verdict and confidence]
+  C --> D
+  C --> S
+```
+
+1. **Source.** Rows without a finished status are picked up on every run. If a row has only a name,
+   the app looks for the website, and asks when it is not sure.
+2. **Enrich.** Four independent signals. The website is read with a real browser, because many sites
+   build their text with JavaScript.
+3. **Persist.** Signals, evidence and verdicts are saved in Postgres.
+4. **Judge.** One LLM call per company. The model gives each criterion a score with exact quotes.
+5. **Check.** Code looks for every quote, word for word, in the saved page text. A score without a
+   real quote counts as 0. The verdict and confidence are then calculated, not generated.
+6. **Sync back.** The result goes to the right row, even if someone sorted the Sheet meanwhile.
+
+**Confidence** combines how much of the rubric has proof (35%), how many signals worked (25%), how
+many quotes and numbers were real (20%) and the distance from a verdict boundary (20%). It cannot go
+above 0.50 when the company's own website could not be read.
+
+## When something fails
+
+| Problem | What happens |
+|---|---|
+| A site is down or blocks bots | It is recorded, never bypassed. The other signals continue and confidence drops |
+| Groq's limit is reached | Wait as long as Groq asks, try once more, then use Gemini |
+| No LLM is available | The row stays `PENDING`. The next run continues from the saved signals |
+| Two runs overlap | One database update claims each company, so only one run can get it |
+| A run crashes | Its claims expire after 10 minutes and the next run takes over |
+| The Sheet cannot be written | The verdict is already saved. Only the write is repeated |
+| The same company is added twice | One record and one LLM call. Both rows get the result |
+
+## Why these tools
+
+| Choice | Reason |
+|---|---|
+| Python, FastAPI, Playwright | One language for scraping, judging and the web app |
+| Neon Postgres | Free, does not expire, and gives safe row claiming with plain SQL |
+| Groq `gpt-oss-120b` | Free, fast, and guarantees that answers match our schema |
+| Gemini as backup | A separate free quota. It is often overloaded, so it is not the first choice |
+| Google Cloud Run | Room for a browser, and no key file needed to edit the Sheet |
+| No agent framework | The steps are fixed, so plain code is easier to test and explain |
+
+[DECISIONS.md](DECISIONS.md) has the longer reasons, including what was tried and dropped.
+
+## Run it yourself
+
+You need Docker, a free Neon database, a free Groq key and a Google service account that can edit
+your Sheet.
+
+```bash
+cp .env.example .env                       # then fill it in
+# save the service account key as secrets/service-account.json
+docker compose up web                      # dashboard on http://localhost:8080
+docker compose run --rm pipeline run       # or one run from the command line
+```
+
+An empty Sheet gets its header row on the first run. To process a row again, clear its Status.
+
+| API | |
+|---|---|
+| `POST /runs` | Start a run. Public, at most once a minute |
+| `GET /runs/{id}` | Follow a run |
+| `GET /companies` | All verdicts |
+| `GET /companies/{domain}` | One verdict with its evidence |
+
+Tests: `uv run pytest`. Set `TEST_DATABASE_URL` to a **throwaway** Postgres to include the database
+tests, because they delete its tables.
+
+## GitHub workflows
+
+- [`ci.yml`](.github/workflows/ci.yml): lint, tests on a real Postgres, and a Docker build, on every
+  push.
+- [`pipeline.yml`](.github/workflows/pipeline.yml): starts a run every 6 hours and waits for the
+  result. It needs the variable `APP_URL` and the secret `TRIGGER_TOKEN`.
+
+## Known limits and what I would do next
+
+- **Accuracy is not measured yet.** Twelve companies are being labelled by hand before the AI sees
+  them. The comparison will go here.
+- **About 35 to 40 companies a day** on Groq's free tier.
+- **News is the weakest signal.** GDELT often refuses requests. A licensed news API would fix it.
+- **Large sites often block bots**, so famous companies can end as `insufficient_evidence`. Official
+  sources such as company filings would help.
+- **Borderline scores can still move** when a company's pages change a lot.

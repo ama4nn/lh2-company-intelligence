@@ -3,9 +3,9 @@
 Why the project is built this way. Newest first within each section.
 
 ## Cloud
-- **2026-12-31: Cloud test stopped before step 1.** The read-only checks found that the Taskly
-  project has no billing account linked, although "My Billing Account" exists and is open. Cloud Run
-  needs that link, and linking billing was not on the approved list. Nothing was enabled or created.
+- **2026-12-31: Cloud test stopped before step 1.** The read-only checks found that the project has
+  no billing account linked. Cloud Run needs that link, and linking one was not on the approved list.
+  Nothing was enabled or created.
 - **Job for the work, service for the web page.** One Docker image, two commands. The job can run
   for minutes without a web request waiting for it.
 - **No key file in the cloud.** The job will run as the `lh2-sheets` service account.
@@ -45,3 +45,16 @@ Why the project is built this way. Newest first within each section.
   to 40 companies.
 - **GitHub allows 60 lookups an hour without a token.** `GITHUB_TOKEN` is optional and needs no
   permissions.
+
+## Web app and tests
+- **The "Run now" button is public, but limited.** Reviewers can try it without a password. Only one
+  run can be active, and there is a one-minute wait between runs. The GitHub schedule uses a token.
+- **The web app queues a run and a worker picks it up.** Only `app/runner.py` knows where it is
+  hosted, so moving to another host does not change the pipeline.
+- **An open dashboard does not poll the database.** It asks for updates only during a run, because
+  Neon's free tier has a monthly limit on active hours.
+- **GitHub Actions only starts the pipeline.** Scraping on GitHub's machines would go against its
+  terms on serverless use.
+- **Database tests use a throwaway Postgres**, never the real one.
+- **Commits use a GitHub noreply address**, including the first commit, which was rewritten before
+  any push.
