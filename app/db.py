@@ -113,14 +113,16 @@ def find_verdict(conn, company_id: int, evidence_hash: str) -> dict | None:
 def save_verdict(conn, company_id: int, run_id: int, evidence_hash: str, row: dict) -> dict:
     return conn.execute(
         """INSERT INTO verdicts (company_id, run_id, evidence_hash, verdict, route, score,
-             cap_reason, reasoning, follow_up_question, details, evidence, answer, provider,
-             model, prompt_version, rubric_version, usage)
+             confidence, cap_reason, reasoning, follow_up_question, details, evidence, answer,
+             provider, model, prompt_version, rubric_version, usage)
            VALUES (%(company_id)s, %(run_id)s, %(evidence_hash)s, %(verdict)s, %(route)s, %(score)s,
-             %(cap_reason)s, %(reasoning)s, %(follow_up_question)s, %(details)s, %(evidence)s,
-             %(answer)s, %(provider)s, %(model)s, %(prompt_version)s, %(rubric_version)s, %(usage)s)
+             %(confidence)s, %(cap_reason)s, %(reasoning)s, %(follow_up_question)s, %(details)s,
+             %(evidence)s, %(answer)s, %(provider)s, %(model)s, %(prompt_version)s,
+             %(rubric_version)s, %(usage)s)
            ON CONFLICT (company_id, evidence_hash) DO UPDATE SET
              run_id = EXCLUDED.run_id, verdict = EXCLUDED.verdict, route = EXCLUDED.route,
-             score = EXCLUDED.score, cap_reason = EXCLUDED.cap_reason, details = EXCLUDED.details,
+             score = EXCLUDED.score, confidence = EXCLUDED.confidence,
+             cap_reason = EXCLUDED.cap_reason, details = EXCLUDED.details,
              rubric_version = EXCLUDED.rubric_version, updated_at = now()
            RETURNING *""",
         {

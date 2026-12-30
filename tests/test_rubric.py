@@ -35,10 +35,15 @@ def test_good_licensability_is_not_capped():
     assert r["sides"]["data_partner"]["level"] == "strong_fit" and r["cap_reason"] is None
 
 
-def test_invented_quotes_and_ids_earn_nothing():
-    for fake in ({"id": "E1", "quote": "we own billions of rows"}, {**QUOTE, "id": "E9"}):
-        r = evaluate(answer(quote=fake), EVIDENCE, True)
-        assert r["score"] == 0 and len(r["rejected_citations"]) == 10
+def test_invented_quotes_earn_nothing():
+    r = evaluate(answer(quote={"id": "E1", "quote": "we own billions of rows"}), EVIDENCE, True)
+    assert r["score"] == 0 and len(r["rejected_citations"]) == 10
+
+
+def test_a_real_quote_with_the_wrong_id_is_credited_to_its_true_source():
+    r = evaluate(answer(quote={**QUOTE, "id": "E9"}), EVIDENCE, True)
+    cite = r["sides"]["buyer"]["criteria"]["builds_ai"]["citations"][0]
+    assert (cite["id"], cite["url"]) == ("E1", "https://x.com") and not r["rejected_citations"]
 
 
 def test_silence_only_counts_as_not_fit_when_the_site_was_read():

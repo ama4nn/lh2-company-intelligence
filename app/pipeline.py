@@ -6,7 +6,7 @@ Nothing that goes wrong with one company stops the others.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from app import db, evidence, find_website, judge, rubric
+from app import confidence, db, evidence, find_website, judge, rubric
 from app import sheet as sh
 from app.browser import open_browser
 from app.config import Settings, redact
@@ -73,7 +73,8 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
             sheet.update(item.domain, {"Status": sh.PROCESSING, "Notes": ""})
         if not verdict:
             reuse = company["resume_from"] == "judge"
-            verdict = assess(conn, settings, llm, run_id, company["id"], item, reuse, log)
+            verdict = assess(conn, settings, llm, run_id, company["id"], item, reuse, log,
+                             company["website_source"])
         sheet.update(item.domain, _verdict_cells(verdict, company["website_source"]))
     except LLMUnavailable as exc:
         log(f"      no LLM available, left {sh.PENDING}: {exc}")
@@ -119,7 +120,7 @@ def _verdict_cells(v: dict, website_source: str | None) -> dict[str, str]:
         "Verdict": v["verdict"],
         "Route": v["route"],
         "Score": str(v["score"]),
-        "Confidence": "" if v["confidence"] is None else str(v["confidence"]),
+        "Confidence": f"{v['confidence']} ({confidence.label(float(v['confidence']))})",
         "Reasoning": v["reasoning"],
         "Evidence": "\n".join(quotes[:4]),
         "Follow-up question": v["follow_up_question"],
@@ -128,7 +129,8 @@ def _verdict_cells(v: dict, website_source: str | None) -> dict[str, str]:
     }
 
 
-def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: bool, log) -> dict:
+def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: bool, log,
+           website_source: str | None = None) -> dict:
     """Signals -> evidence -> judge -> checked verdict, saving each step."""
     results = db.recent_signals(conn, company_id) if reuse_signals else []
     if results:
@@ -148,10 +150,11 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
     if not chosen:
         return db.save_verdict(conn, company_id, run_id, key, _nothing_found(item, gaps_note))
 
-    saved = db.find_verdict(conn, company_id, key)
-    if saved and saved["answer"]:
-        # Same evidence: no LLM call. The rules are plain code, so they are applied again for free.
-        log("      evidence unchanged, reusing the model's saved scores (no LLM call)")
+    saved = _reusable(conn, company_id, key, chosen)
+    if saved:
+        # No LLM call. The rules are plain code, so they are applied again for free.
+        chosen, key = saved["evidence"], saved["evidence_hash"]
+        log("      evidence (nearly) unchanged, reusing the model's saved scores (no LLM call)")
         base = {k: saved[k] for k in ("reasoning", "follow_up_question", "answer", "provider",
                                       "model", "usage")}
     else:
@@ -166,13 +169,33 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
         }
     site_was_read = any(r.kind == website.KIND and r.status == "ok" for r in results)
     checked = rubric.evaluate(base["answer"], chosen, site_was_read)
+    trust = confidence.calculate(
+        checked, base["answer"], chosen, [r.kind for r in results if r.status == "ok"],
+        website_was_guessed=bool(website_source),
+    )
     return db.save_verdict(conn, company_id, run_id, key, {
         **base, **{k: checked[k] for k in ("verdict", "route", "score", "cap_reason")},
+        "confidence": trust["value"],
         "details": {**{k: checked[k] for k in ("sides", "best_side", "rejected_citations")},
-                    "gaps": gaps_note},
+                    "gaps": gaps_note, "confidence": trust},
         "evidence": chosen, "prompt_version": judge.PROMPT_VERSION,
         "rubric_version": rubric.RUBRIC_VERSION,
     })
+
+
+def _reusable(conn, company_id: int, key: str, chosen: list[dict]) -> dict | None:
+    """A saved verdict whose scores still apply: same evidence, or only a small change to it."""
+    exact = db.find_verdict(conn, company_id, key)
+    if exact and exact["answer"]:
+        return exact
+    last = db.latest_verdict(conn, company_id)
+    if not last or not last["answer"] or last["prompt_version"] != judge.PROMPT_VERSION:
+        return None
+    cited = {
+        cite["id"] for side in ("data_partner", "buyer")
+        for criterion in last["answer"][side].values() for cite in criterion["citations"]
+    }
+    return last if evidence.mostly_same(last["evidence"], chosen, cited) else None
 
 
 def collect_signals(settings: Settings, name: str, domain: str) -> list[SignalResult]:
@@ -197,6 +220,7 @@ def collect_signals(settings: Settings, name: str, domain: str) -> list[SignalRe
 def _nothing_found(item: Work, gaps_note: str) -> dict:
     return {
         "verdict": "insufficient_evidence", "route": "none", "score": 0, "cap_reason": None,
+        "confidence": 0,
         "reasoning": "None of the four public signals returned anything usable, so there is "
                      "nothing to base a judgment on.",
         "follow_up_question": f"Is {item.domain} the right website for {item.name}?",

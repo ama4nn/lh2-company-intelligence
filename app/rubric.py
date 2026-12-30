@@ -16,8 +16,72 @@ WEIGHTS = {
         "builds_ai": 30, "vertical_need": 20, "ai_scale": 20, "buys_outside": 20, "timing": 10,
     },
 }
+# What each score means. The model matches evidence to these descriptions, so two similar pages
+# should get the same score. Vague labels such as "weak" or "strong" made scores drift.
+_TIMING = (
+    "nothing recent",
+    "undated signs only, such as open roles or 'new' on a page",
+    "one dated event in the last 12 months",
+    "one dated event in the last 12 months that is directly about data, AI, funding or expansion",
+)
+LEVEL_MEANINGS = {
+    "data_partner": {
+        "private_data": (
+            "no sign of data beyond ordinary business records",
+            "it probably handles private data, but none is described",
+            "describes specific non-public data that its work produces or collects",
+            "as 2, and also states how much there is (records, images, hours, documents)",
+        ),
+        "vertical_match": (
+            "none of LH2's five areas",
+            "only loosely related to one area",
+            "part of its data is clearly in one area",
+            "its main data is clearly in one area",
+        ),
+        "depth": (
+            "no sign of scale or history",
+            "claims scale without a number",
+            "one concrete number for customers, sites, volume or years",
+            "two or more different concrete numbers",
+        ),
+        "licensability": (
+            "says it does not share or sell data, or the evidence is silent",
+            "the data mostly belongs to its customers or patients",
+            "owns, or keeps rights to use, a meaningful part of the data",
+            "clearly owns the data and already licenses or sells data",
+        ),
+        "timing": _TIMING,
+    },
+    "buyer": {
+        "builds_ai": (
+            "no AI work",
+            "uses or mentions AI, but does not say it builds it",
+            "says it builds its own AI product, or hires engineers to build one",
+            "says it trains or fine-tunes its own models",
+        ),
+        "vertical_need": (
+            "its AI, if any, is outside LH2's five areas",
+            "only loosely related to one area",
+            "one of its AI uses is clearly in one area",
+            "its main AI product is clearly in one area",
+        ),
+        "ai_scale": (
+            "no AI effort",
+            "one AI feature or a few AI roles",
+            "AI is a main product",
+            "AI is a main product, with a number for models, engineers, users or training data",
+        ),
+        "buys_outside": (
+            "no sign",
+            "uses other companies' AI tools or partners in general",
+            "mentions or hires for data labelling, evaluation or data partnerships",
+            "says it buys or licenses data, or pays outside experts to label or evaluate",
+        ),
+        "timing": _TIMING,
+    },
+}
 STRONG, PARTIAL = 70, 45
-RUBRIC_VERSION = "r3"
+RUBRIC_VERSION = "r4"
 LICENSABILITY_CAP = 1  # at or below this, a data_partner cannot be more than partial_fit
 MIN_KNOWN_WEIGHT = 50  # below this, too much of the rubric is unanswered to make a call
 MIN_QUOTE_CHARS = 12
@@ -37,6 +101,16 @@ def quote_is_real(quote: str, source: str) -> bool:
     return len(wanted) >= MIN_QUOTE_CHARS and wanted in _norm(source)
 
 
+def _find_source(cite: dict, sources: dict) -> dict | None:
+    """The snippet that contains this exact quote: the one the model named, or else any other.
+
+    The model sometimes copies a quote correctly but writes the wrong ID next to it.
+    """
+    named = [sources[cite["id"]]] if cite["id"] in sources else []
+    return next((s for s in [*named, *sources.values()]
+                 if quote_is_real(cite["quote"], s["text"])), None)
+
+
 def evaluate(answer: dict, evidence: list[dict], site_was_read: bool) -> dict:
     """Check every citation, then compute side scores, route and verdict."""
     sources = {e["id"]: e for e in evidence}
@@ -47,12 +121,11 @@ def evaluate(answer: dict, evidence: list[dict], site_was_read: bool) -> dict:
             item = answer[side][name]
             good = []
             for cite in item["citations"]:
-                source = sources.get(cite["id"])
-                if source and quote_is_real(cite["quote"], source["text"]):
-                    good.append({**cite, "url": source["url"]})
+                source = _find_source(cite, sources)
+                if source:
+                    good.append({"id": source["id"], "quote": cite["quote"], "url": source["url"]})
                 else:
-                    why = "quote not in source" if source else "unknown evidence id"
-                    rejected.append({"criterion": f"{side}.{name}", **cite, "why": why})
+                    rejected.append({"criterion": f"{side}.{name}", **cite})
             # No verified quote means the claim is unproven, whatever score the model gave.
             known = bool(good)
             score = item["score"] if known else 0

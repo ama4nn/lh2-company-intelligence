@@ -25,6 +25,8 @@ TOPICS = {
     "timing": r"launch|rais(ed|es)|funding|series [a-f]\b|acqui|announce|expan|partnership|"
     r"hiring|new\b|202[5-7]",
 }
+# Animated counters leave their starting value behind: "200K+ 0K+ years" means "200K+ years".
+COUNTER_RE = re.compile(r"(?<=\+) 0[KMB]?\+(?= )")
 NOISE_RE = re.compile(r"cookie|subscribe|newsletter|all rights reserved|©|sign in|log in", re.I)
 
 
@@ -55,7 +57,7 @@ def rank(results: list[SignalResult]) -> list[Snippet]:
     per_kind: Counter[str] = Counter()
     for index in dict.fromkeys(order):
         source = pool[index]
-        text = source.text[:MAX_SNIPPET]
+        text = COUNTER_RE.sub("", source.text)[:MAX_SNIPPET]
         if per_page[source.url] >= MAX_PER_PAGE:
             continue
         if per_kind[source.kind] >= MAX_PER_KIND[source.kind]:
@@ -81,6 +83,19 @@ def number(snippets: list[Snippet]) -> list[dict]:
         {"id": f"E{n}", "text": s.text, "url": s.url, "kind": s.kind}
         for n, s in enumerate(ordered, 1)
     ]
+
+
+def mostly_same(old: list[dict], new: list[dict], cited: set[str]) -> bool:
+    """True if a page only changed a little, so the model's saved scores still hold.
+
+    Every snippet the old verdict quoted must still be there, and at least 85% of all snippets
+    must match. Without this, one new sentence on a page could move a score for no good reason.
+    """
+    before, after = {e["text"] for e in old}, {e["text"] for e in new}
+    if not before or not after:
+        return False
+    proof = {e["text"] for e in old if e["id"] in cited}
+    return proof <= after and len(before & after) / len(before | after) >= 0.85
 
 
 def fingerprint(evidence: list[dict], *versions: str) -> str:

@@ -11,6 +11,7 @@ services:
     shm_size: 512mb
     volumes:
       - ./out:/data  # holds the fake Sheet while testing
+      - ./labels:/labels:ro
 
 secrets:
   google_key:
