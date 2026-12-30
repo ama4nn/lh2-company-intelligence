@@ -1,0 +1,17 @@
+services:
+  pipeline:
+    build: .
+    image: lh2-company-intel:dev
+    env_file: .env
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/google_key
+    secrets:
+      - google_key  # mounted when the container runs; never part of the image
+    init: true
+    shm_size: 512mb
+    volumes:
+      - ./out:/data  # holds the fake Sheet while testing
+
+secrets:
+  google_key:
+    file: ./secrets/service-account.json

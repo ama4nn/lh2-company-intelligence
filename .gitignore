@@ -1,0 +1,31 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local output, editor and OS files
+out/
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Task brief and scratch notes (not ours to publish)
+*.pdf
+TEXT.txt
