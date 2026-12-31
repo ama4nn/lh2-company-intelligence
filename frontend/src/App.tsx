@@ -54,7 +54,7 @@ export function App() {
           <h1 className={`font-semibold ${active ? "text-2xl sm:text-3xl" : "text-4xl sm:text-5xl"}`}>
             Identify data partners and buyers for LH2</h1>
           {!active && <p className="mx-auto mt-4 max-w-2xl text-lg text-muted sm:text-xl">
-            Add a company. The app reads its website, jobs, news and GitHub, then gives you a verdict with proof.
+            Add a company. The app reads its website, jobs and news, then gives you a verdict with proof.
           </p>}
         </motion.section>
 
@@ -162,7 +162,7 @@ const Notice = ({ status, title, text }: { status: "danger" | "warning"; title: 
 
 function HowItWorks({ links }: { links: Status["links"] | undefined }) {
   const steps = [
-    [Globe, "Reads public pages", "A real browser opens the company's website. Job boards, news and GitHub are checked too."],
+    [Globe, "Reads public pages", "A real browser opens the company's website. Job boards and news are checked too, and GitHub if the website links to it."],
     [BrainCircuit, "Scores the evidence", "An AI model rates ten questions about the company, and must quote its proof."],
     [Quote, "Checks every quote", "Code looks up each quote word for word. No real quote, no points."],
     [Table2, "Writes it back", "The verdict, reasons and next question go to the Google Sheet."],

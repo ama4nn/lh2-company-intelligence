@@ -359,6 +359,12 @@ def save_signal(conn, company_id: int, run_id: int, r: SignalResult) -> None:
     )
 
 
+def drop_other_signals(conn, company_id: int, kinds: list[str]) -> None:
+    """Remove what an earlier run saved for a source that is not checked for this company."""
+    conn.execute("DELETE FROM signals WHERE company_id = %s AND kind <> ALL(%s)",
+                 (company_id, kinds))
+
+
 def find_verdict(conn, company_id: int, evidence_hash: str) -> dict | None:
     return conn.execute(
         "SELECT * FROM verdicts WHERE company_id = %s AND evidence_hash = %s",

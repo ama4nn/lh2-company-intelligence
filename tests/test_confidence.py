@@ -24,13 +24,18 @@ def answer(score=3, citations=GOOD, reasoning="It holds 40 million records."):
     return {**sides, "reasoning": reasoning, "follow_up_question": "q"}
 
 
-def trust(a, signals=ALL, guessed=False):
+def trust(a, signals=ALL, guessed=False, used=4):
     checked = rubric.evaluate(a, EVIDENCE, "website" in signals)
-    return confidence.calculate(checked, a, EVIDENCE, signals, guessed)
+    return confidence.calculate(checked, a, EVIDENCE, signals, used, guessed)
 
 
 def test_full_evidence_gives_high_confidence():
     assert trust(answer())["value"] == 1.0
+
+
+def test_a_source_that_does_not_apply_costs_nothing():
+    three = ["website", "jobs", "news"]
+    assert trust(answer(), three, used=3)["value"] == 1.0 > trust(answer(), three)["value"]
 
 
 def test_weaker_evidence_lowers_confidence():

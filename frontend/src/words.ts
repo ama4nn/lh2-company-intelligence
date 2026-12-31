@@ -30,7 +30,7 @@ export const outcome = (c: Company) =>
 
 export const STAGES = [
   { label: "Website", steps: ["finding_website", "reading_website"] },
-  { label: "Jobs, news, GitHub", steps: ["checking_sources"] },
+  { label: "Jobs and news", steps: ["checking_sources"] },
   { label: "AI scoring", steps: ["judging"] },
   { label: "Saving", steps: ["saving"] },
 ];

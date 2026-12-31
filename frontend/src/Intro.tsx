@@ -8,7 +8,7 @@ const STEPS: { title: string; text: string; tools: [name: string, use: string][]
     ["Google Sheets API", "Reads the rows, using a service account"],
     ["Cloud Scheduler", "Checks for new rows every 2 minutes"],
   ] },
-  { title: "Research it", text: "Its website, job boards, news and GitHub.", tools: [
+  { title: "Research it", text: "Its website, job boards and news.", tools: [
     ["Cloud Run", "Starts a worker for each run"],
     ["Docker", "Packs the worker together with its browser"],
     ["Playwright", "Reads the website in a real browser"],

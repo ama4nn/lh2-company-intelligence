@@ -1,4 +1,5 @@
-"""Signal 4: how much of the company's code is already public.
+"""Signal 4: how much of the company's code is already public. Only for companies whose own website
+links to GitHub, because for most others it says nothing about fit.
 
 For LH2 this cuts both ways: public code shows real engineering, but code anyone can already
 download is worth less as licensed data.
@@ -21,13 +22,12 @@ def find_orgs(html: str) -> list[str]:
     return [org for org, _ in counts.most_common() if org.lower() not in NOT_ORGS][:3]
 
 
-def collect(name: str, domain: str, linked: list[str]) -> SignalResult:
-    guesses = [domain.split(".")[0], domain.replace(".", "-")]
-    for login in dict.fromkeys([*linked, *guesses]):
+def collect(domain: str, linked: list[str]) -> SignalResult:
+    for login in linked:
         org = _api(f"/orgs/{login}")
         if org and _is_theirs(org, domain):
             return _summarize(org)
-    return SignalResult(KIND, "empty", error="no GitHub organisation that links to this domain")
+    return SignalResult(KIND, "empty", error="the GitHub pages it links to are not its own")
 
 
 def _is_theirs(org: dict, domain: str) -> bool:

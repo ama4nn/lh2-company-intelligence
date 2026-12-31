@@ -11,6 +11,7 @@ from test_sheet import MemoryGrid
 
 from app import api, db, find_website, live, pipeline, runner, watch
 from app.llm import LLM, LLMUnavailable, Reply
+from app.progress import Progress
 from app.rubric import WEIGHTS
 from app.sheet import DONE, NEEDS_WEBSITE, PENDING, PROCESSING, QUEUED, Sheet, SheetError
 from app.signals import SignalResult, Snippet
@@ -381,3 +382,29 @@ def test_runs_per_day_are_limited(conn, world, client, monkeypatch):
     full = client.post("/companies", json={"name": "B", "website": "b.com"})
     assert full.status_code == 429 and "runs" in full.json()["detail"]
     assert len(client.grid.rows) == 3 and client.started == [1]
+
+
+def test_github_is_only_checked_when_the_website_links_to_it(monkeypatch):
+    site = SignalResult("website", "ok", meta={"github_orgs": []})
+    monkeypatch.setattr(pipeline, "open_browser", lambda s: nullcontext())
+    monkeypatch.setattr(pipeline.website, "collect", lambda *a: site)
+    monkeypatch.setattr(pipeline.jobs, "collect", lambda *a: SignalResult("jobs", "empty"))
+    monkeypatch.setattr(pipeline.news, "collect", lambda *a: SignalResult("news", "empty"))
+    monkeypatch.setattr(pipeline.github, "collect", lambda *a: SignalResult("github", "ok"))
+
+    def kinds():
+        return [r.kind for r in pipeline.collect_signals(SETTINGS, "A", "a.com", Progress())]
+
+    assert kinds() == ["website", "jobs", "news"]
+    site.meta["github_orgs"] = ["a"]
+    assert kinds() == ["website", "jobs", "news", "github"]
+
+
+def test_an_old_github_result_is_removed(conn, world):
+    grid = MemoryGrid(["Good", "good.com"])
+    go(conn, grid)
+    company = conn.execute("SELECT id FROM companies").fetchone()["id"]
+    db.save_signal(conn, company, 1, SignalResult("github", "ok"))
+    grid.rows[1][2] = ""
+    go(conn, grid)
+    assert {r["kind"] for r in conn.execute("SELECT kind FROM signals")} == {"website", "news"}

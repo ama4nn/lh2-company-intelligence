@@ -133,7 +133,7 @@ def _collect(browser: Browser, domain: str, started: float, progress: Progress) 
     unique = list({s.text: s for s in snippets}.values())
     chars = sum(len(s.text) for s in unique)
     meta = {"pages": visited, "failed_pages": failed, "chars": chars, "final_host": site_host,
-            # Leads for the job-board and GitHub signals. They also work without these.
+            # Leads for the other signals. GitHub is only checked if there is a link to it.
             "job_boards": jobs.find_boards(html), "github_orgs": github.find_orgs(html)}
     if chars < 300:
         return SignalResult(KIND, "empty", unique, "almost no readable text", meta=meta)

@@ -236,6 +236,7 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
         results = collect_signals(settings, item.name, item.domain, progress)
         for result in results:
             db.save_signal(conn, company_id, run_id, result)
+        db.drop_other_signals(conn, company_id, [r.kind for r in results])
     for r in results:
         log(f"      {r.kind:<8}{r.status:<8}{len(r.snippets):>4} snippets "
             f"{r.duration_ms / 1000:>5.1f}s  {r.error or ''}")
@@ -279,9 +280,11 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
         total = real + len(checked["rejected_citations"])
         progress.say("judge", f"The AI scored {len(chosen)} passages")
         progress.say("quotes", f"{real} of {total} quotes checked word for word and found real")
+    # No GitHub organisation is normal for most companies, so it must not lower the confidence.
+    used = [r for r in results if not (r.kind == github.KIND and r.status == "empty")]
     trust = confidence.calculate(
-        checked, base["answer"], chosen, [r.kind for r in results if r.status == "ok"],
-        website_was_guessed=bool(website_source),
+        checked, base["answer"], chosen, [r.kind for r in used if r.status == "ok"],
+        signals_used=len(used), website_was_guessed=bool(website_source),
     )
     return db.save_verdict(conn, company_id, run_id, key, {
         **base, **{k: checked[k] for k in ("verdict", "route", "score", "cap_reason")},
@@ -314,8 +317,8 @@ def collect_signals(settings: Settings, name: str, domain: str,
         with open_browser(settings) as browser:
             return website.collect(browser, domain, progress)
 
-    # The website goes first because it may link to the job board and GitHub. If it fails, the
-    # other three still run on their own.
+    # The website goes first because it may link to the job board and GitHub. If it fails, jobs and
+    # news still run on their own.
     site = isolated(website.KIND, read_site)
     boards, orgs = site.meta.get("job_boards", []), site.meta.get("github_orgs", [])
     _say_website(progress, site)
@@ -323,8 +326,9 @@ def collect_signals(settings: Settings, name: str, domain: str,
     tasks = {
         jobs.KIND: lambda: jobs.collect(name, domain, boards),
         news.KIND: lambda: news.collect(name, domain),
-        github.KIND: lambda: github.collect(name, domain, orgs),
     }
+    if orgs:
+        tasks[github.KIND] = lambda: github.collect(domain, orgs)
     with ThreadPoolExecutor(max_workers=3) as pool:
         others = {}
         for kind, work in tasks.items():
@@ -369,7 +373,7 @@ def _nothing_found(item: Work, gaps_note: str) -> dict:
     return {
         "verdict": "insufficient_evidence", "route": "none", "score": 0, "cap_reason": None,
         "confidence": 0,
-        "reasoning": "None of the four public signals returned anything usable, so there is "
+        "reasoning": "None of the public sources returned anything usable, so there is "
                      "nothing to base a judgment on.",
         "follow_up_question": f"Is {item.domain} the right website for {item.name}?",
         "details": {"sides": {}, "best_side": None, "rejected_citations": [], "gaps": gaps_note},

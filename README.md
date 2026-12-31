@@ -1,6 +1,6 @@
 # Company intelligence for LH2
 
-Add a company to a Google Sheet, or on the dashboard. The pipeline reads four public sources, stores what it finds, and
+Add a company to a Google Sheet, or on the dashboard. The pipeline reads public sources, stores what it finds, and
 writes back a verdict: is this company worth LH2's outreach, how sure are we, what is the proof, and
 what should we ask next?
 
@@ -46,7 +46,7 @@ flowchart LR
   G[GitHub schedule] --> A
   B[Run now button] --> A
   A --> W
-  W --> P[Website, with Playwright] & J[Job boards] & N[News] & H[GitHub]
+  W --> P[Website, with Playwright] & J[Job boards] & N[News] & H[GitHub, if the website links to it]
   P & J & N & H --> D[(Postgres)]
   D --> L[LLM scores each criterion]
   L --> C[Code checks quotes, sets verdict and confidence]
@@ -56,7 +56,8 @@ flowchart LR
 
 1. **Source.** Rows without a finished status are picked up on every run. If a row has only a name,
    the app looks for the website, and asks when it is not sure.
-2. **Enrich.** Four independent signals. The website is read with a real browser, because many sites
+2. **Enrich.** Three independent signals for every company: website, job boards and news. GitHub
+   is a fourth, only if the website links to it. The website is read with a real browser, because many sites
    build their text with JavaScript.
 3. **Persist.** Signals, evidence and verdicts are saved in Postgres.
 4. **Judge.** One LLM call per company. The model gives each criterion a score with exact quotes.
@@ -64,7 +65,7 @@ flowchart LR
    real quote counts as 0. The verdict and confidence are then calculated, not generated.
 6. **Sync back.** The result goes to the right row, even if someone sorted the Sheet meanwhile.
 
-**Confidence** combines how much of the rubric has proof (35%), how many signals worked (25%), how
+**Confidence** combines how much of the rubric has proof (35%), how many of the signals that apply worked (25%), how
 many quotes and numbers were real (20%) and the distance from a verdict boundary (20%). It cannot go
 above 0.50 when the company's own website could not be read.
 
@@ -73,7 +74,7 @@ above 0.50 when the company's own website could not be read.
 While a run is active, the dashboard shows a live card with:
 
 - the page our browser has open, as a real screenshot
-- a line for each thing the worker does, such as "Read qure.ai/about-us" or "GitHub: 1 finding"
+- a line for each thing the worker does, such as "Read qure.ai/about-us" or "News: 5 findings"
 - the stage it is at, the time so far, and which companies are next
 
 There is no percentage, because nobody can know one. Every line is written by the worker at the

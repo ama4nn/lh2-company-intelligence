@@ -50,7 +50,8 @@ def normalize_domain(raw: str) -> str:
 
 def is_public_ip(value: str) -> bool:
     try:
-        ip = ipaddress.ip_address(value.split("%")[0])
+        # A browser reports IPv6 addresses in brackets.
+        ip = ipaddress.ip_address(value.strip("[]").split("%")[0])
     except ValueError:
         return False
     return ip.is_global and not ip.is_multicast

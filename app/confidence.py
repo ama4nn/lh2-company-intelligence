@@ -9,15 +9,14 @@ from app.rubric import PARTIAL, STRONG
 
 PARTS = {
     "coverage": 0.35,  # how much of the rubric has checked evidence
-    "sources": 0.25,   # how many of the four independent signals worked
+    "sources": 0.25,   # how many of the signals that apply to this company worked
     "quotes": 0.20,    # how many of the model's quotes and numbers were real
     "margin": 0.20,    # how far the score is from the nearest verdict boundary
 }
-SIGNALS = 4
 
 
 def calculate(checked: dict, answer: dict, evidence: list[dict], signals_ok: list[str],
-              website_was_guessed: bool) -> dict:
+              signals_used: int, website_was_guessed: bool) -> dict:
     side = checked["sides"][checked["best_side"]]
     site_read = "website" in signals_ok
     coverage = side["known_weight"] / 100
@@ -31,7 +30,7 @@ def calculate(checked: dict, answer: dict, evidence: list[dict], signals_ok: lis
     distance = min(abs(side["total"] - PARTIAL), abs(side["total"] - STRONG))
     parts = {
         "coverage": coverage,
-        "sources": len(signals_ok) / SIGNALS,
+        "sources": len(signals_ok) / signals_used,
         "quotes": valid / (valid + bad) if valid + bad else 0.0,
         "margin": min(distance / 15, 1.0),
     }

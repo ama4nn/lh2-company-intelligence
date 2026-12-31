@@ -43,6 +43,10 @@ Why the project is built this way. Newest first within each section.
   its evidence changes a lot. Confidence is lower near a boundary, which makes that visible.
 
 ## Data sources
+- **GitHub is only checked when the company's website links to it.** It used to run for everyone.
+  After the first 10 verdicts, not one had quoted anything from GitHub, and companies without it lost
+  up to 6 points of confidence for no good reason. It stays for software companies, because code is
+  one of LH2's data areas. The cost: a GitHub page that the website does not mention is missed.
 - **No Google News or Bing News feeds.** Both say they are for personal, non-commercial use. GDELT
   and Hacker News are used instead, although they find less.
 - **No Wikidata for website lookup.** It asks automated clients for contact details, and we did not
