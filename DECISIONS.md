@@ -39,6 +39,9 @@ Why the project is built this way. Newest first within each section.
 - **Bot walls are recorded, not bypassed.** The other three signals still run.
 - **Unsure about a website? Ask.** Judging the wrong company is worse than waiting for a person.
 
+- **News gets 12 seconds in total.** It used to take 15 to 40. If GDELT does not answer in time, news
+  is recorded as unavailable, which lowers confidence. The cost: slow but successful answers are lost.
+
 ## Limits
 - **Groq first, Gemini second.** Groq allows 8,000 tokens a minute and counts the maximum possible
   output, so prompt plus maximum output is kept under 7,000. Its 200,000 daily tokens cover about 35
@@ -51,8 +54,20 @@ Why the project is built this way. Newest first within each section.
   run can be active, and there is a one-minute wait between runs. The GitHub schedule uses a token.
 - **The web app queues a run and a worker picks it up.** Only `app/runner.py` knows where it is
   hosted, so moving to another host does not change the pipeline.
-- **An open dashboard does not poll the database.** It asks for updates only during a run, because
-  Neon's free tier has a monthly limit on active hours.
+- **Progress is stored in Postgres, not in memory.** The web app and the worker are separate programs
+  in the cloud. A `queue` table holds every unfinished company with its real step.
+- **`QUEUED` in the Sheet is only a label.** Any status except `DONE`, `FAILED` and `NEEDS_WEBSITE`
+  counts as waiting, so rows left by a crashed run are picked up without special recovery code.
+- **The Sheet is read again after every company.** Someone who adds a row during a run does not have
+  to start another one.
+- **A run needs a sign of life every 5 minutes.** Otherwise the dashboard would show "in progress"
+  for a worker that died.
+- **The dashboard checks every 3 seconds during a run and every 20 seconds otherwise.** It stops in a
+  hidden tab and after 10 idle minutes. Neon's free tier gives about 400 active hours a month, and it
+  only sleeps after 5 minutes without queries.
+- **Planned, not built: how new rows start a run by themselves.** Cloud Scheduler calls the app every
+  2 minutes. The app looks only at the Sheet and starts a run only if there is a new row. Checking the
+  database that often would keep it awake all month, which is more than the free tier allows.
 - **GitHub Actions only starts the pipeline.** Scraping on GitHub's machines would go against its
   terms on serverless use.
 - **Database tests use a throwaway Postgres**, never the real one.

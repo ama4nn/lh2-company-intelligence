@@ -8,6 +8,7 @@ import contextlib
 import csv
 import os
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -21,7 +22,7 @@ OUTPUT_COLUMNS = [
 ]
 HEADERS = INPUT_COLUMNS + OUTPUT_COLUMNS
 
-PENDING, PROCESSING, DONE = "PENDING", "PROCESSING", "DONE"
+QUEUED, PROCESSING, PENDING, DONE = "QUEUED", "PROCESSING", "PENDING", "DONE"
 NEEDS_WEBSITE, FAILED = "NEEDS_WEBSITE", "FAILED"
 
 
@@ -36,6 +37,13 @@ class Work:
     website: str
     domain: str  # empty when the row has only a company name
     website_source: str | None = None  # set when we found the website ourselves
+    status: str = QUEUED
+    note: str = ""
+
+    @property
+    def key(self) -> str:
+        """What identifies the company until and after its website is known."""
+        return self.domain or f"name:{self.name.lower()}"
 
 
 class Sheet:
@@ -56,35 +64,50 @@ class Sheet:
         width = max(columns.values()) + 1
         return columns, [row + [""] * (width - len(row)) for row in values[1:]]
 
-    def find_work(self) -> list[Work]:
-        """Rows that need a verdict, one entry per domain. Also marks rows we cannot process."""
+    def find_work(self, leave_alone: Collection[str] = ()) -> tuple[list[Work], list[Work]]:
+        """Returns (waiting, stuck), one entry per company.
+
+        Waiting rows are marked QUEUED so people can see that they were noticed. Nothing depends
+        on that mark: every status except DONE, FAILED and NEEDS_WEBSITE counts as waiting, so
+        rows left behind by a crash are picked up again. Stuck rows need a person.
+        Companies in leave_alone are being handled already, so they are skipped.
+        """
         columns, rows = self._rows()
-        work: dict[str, Work] = {}
-        problems = []
+        waiting: dict[str, Work] = {}
+        stuck: dict[str, Work] = {}
+        cells = []
         for number, row in enumerate(rows, start=1):
             name = row[columns["Company"]].strip()
             website = row[columns["Website"]].strip()
             status = row[columns["Status"]].strip().upper()
-            if not (name or website) or status in (DONE, FAILED):
+            note = row[columns["Notes"]].strip()
+            if not (name or website) or status == DONE:
                 continue
-            if not website:
-                # Looked up once. If that fails the row waits for a person to add the website.
-                if status != NEEDS_WEBSITE:
-                    work.setdefault(f"name:{name.lower()}", Work(name, "", ""))
+            item, problem = Work(name, website, ""), None
+            if website:
+                try:
+                    domain = normalize_domain(website)
+                    item = Work(name or domain, website, domain)
+                except UnsafeTarget as exc:
+                    item = Work(name or website, website, "")
+                    problem = f"This website cannot be used: {exc}. Please correct it in the Sheet"
+            elif status == NEEDS_WEBSITE:
+                # Looked up once. After that the row waits for a person to add the website.
+                problem = note or "Please add the website in the Sheet"
+            if item.key in leave_alone:
                 continue
-            try:
-                domain = normalize_domain(website)
-            except UnsafeTarget as exc:
-                note = f"Website: {exc}"
-                old = row[columns["Notes"]]
-                if status != NEEDS_WEBSITE or old != note:
-                    problems.append((number, columns["Status"], NEEDS_WEBSITE))
-                    problems.append((number, columns["Notes"], note))
-                continue
-            work.setdefault(domain, Work(name or domain, website, domain))
-        if problems:
-            self.grid.write(problems)
-        return list(work.values())
+            if problem or status == FAILED:
+                item.status, item.note = (NEEDS_WEBSITE if problem else FAILED), problem or note
+                stuck.setdefault(item.key, item)
+            else:
+                waiting.setdefault(item.key, item)
+            if status != item.status:
+                cells.append((number, columns["Status"], item.status))
+            if problem and note != problem:
+                cells.append((number, columns["Notes"], problem))
+        if cells:
+            self.grid.write(cells)
+        return list(waiting.values()), [s for k, s in stuck.items() if k not in waiting]
 
     def update_nameless(self, name: str, values: dict[str, str]) -> int:
         """Write to rows that have this company name and still have no website."""

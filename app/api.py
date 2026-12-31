@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from app import config, db, rubric, runner
+from app import config, db, pipeline, rubric, runner
 from app.netguard import UnsafeTarget, normalize_domain
 
 PUBLIC_COOLDOWN_SECONDS = 60
@@ -92,14 +92,31 @@ def start_run(conn: Conn, authorization: Annotated[str | None, Header()] = None)
         conn, "schedule" if trusted else "dashboard", 0 if trusted else PUBLIC_COOLDOWN_SECONDS
     )
     if state == "cooldown":
-        raise HTTPException(429, "A run just happened. Please wait a minute and try again")
+        raise HTTPException(
+            429, f"Runs can start once a minute. Try again in {run['seconds']} seconds",
+            headers={"Retry-After": str(run["seconds"])},
+        )
     if state == "new":
+        try:
+            # Shown at once, because a Cloud Run worker needs a while to start.
+            pipeline.queue_waiting(conn, runner.open_sheet(settings), run["id"], set())
+        except Exception as exc:  # the worker reads the Sheet itself, and reports what is wrong
+            print("could not show the queue early:", config.redact(exc), flush=True)
         try:
             runner.start(settings)
         except Exception as exc:
             db.finish_run(conn, run["id"], "failed", config.redact(exc))
             raise HTTPException(502, "The run could not be started") from exc
     return {"run_id": run["id"], "status": run["status"], "already_running": state == "active"}
+
+
+@app.get("/status")
+def status(conn: Conn) -> dict:
+    """What the dashboard shows: the current or last run, and every company with its progress."""
+    db.expire_runs(conn)
+    run = db.current_run(conn)
+    companies = [_progress(r) for r in db.overview(conn)]
+    return {"run": _run(run) if run else None, "companies": companies}
 
 
 @app.get("/runs")
@@ -158,6 +175,19 @@ def company(website: str, conn: Conn) -> dict:
 
 def _number(value) -> float | None:
     return None if value is None else float(value)
+
+
+def _progress(r: dict) -> dict:
+    row = {k: r[k] for k in ("key", "name", "state", "step", "note", "elapsed_seconds", "verdict",
+                             "route", "updated_at")}
+    row |= {"score": _number(r["score"]), "confidence": _number(r["confidence"])}
+    if r["state"] in ("queued", "in_progress") and not r["run_is_active"]:
+        # Nobody is working on it, so do not pretend. The next run picks it up.
+        row |= {"state": "waiting", "step": None, "elapsed_seconds": None, "note": (
+            "The last run stopped halfway through this company. The next run starts it again"
+            if r["state"] == "in_progress" else
+            "The last run ended before reaching this company. The next run picks it up")}
+    return row
 
 
 def _run(r: dict) -> dict:

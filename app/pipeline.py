@@ -18,26 +18,39 @@ MAX_FAILURES = 3
 
 
 def run(conn, settings: Settings, sheet: Sheet, trigger: str, log=print) -> dict:
+    db.expire_runs(conn)
     run_id = db.start_run(conn, trigger)
     counts = {"done": 0, "pending": 0, "failed": 0, "skipped": 0, "needs_website": 0}
+
+    def report(message: str) -> None:
+        log(message)
+        db.heartbeat(conn, run_id)  # shows that this worker is still alive
+
+    tried: set[str] = set()
     try:
-        read_at = db.now(conn)
-        work = sheet.find_work()
-        log(f"run {run_id}: {len(work)} companies waiting")
-        llm = LLM(settings, log)
-        for item in work[: settings.max_per_run]:
+        llm = LLM(settings, report)
+        # The Sheet is read again after every company, so rows added meanwhile join this run.
+        while len(tried) < settings.max_per_run:
+            read_at = db.now(conn)
+            waiting = queue_waiting(conn, sheet, run_id, tried)
+            report(f"run {run_id}: {len(waiting)} companies waiting")
+            if not waiting:
+                break
+            tried.add(waiting[0].key)
+            item = waiting[0]
             if not item.domain:
-                item = _find_domain(sheet, item, log)
-                if not item:
-                    counts["needs_website"] += 1
+                item = _find_domain(conn, sheet, run_id, item, report)
+                if isinstance(item, str):
+                    counts[item] += 1
                     continue
+                tried.add(item.key)
             company_id = db.upsert_company(conn, item.domain, item.name, item.website_source)
             company = db.claim(conn, company_id, run_id, read_at, settings.claim_minutes)
             if not company:
-                log(f"run {run_id}: {item.domain} skipped, another run has it")
+                report(f"run {run_id}: {item.domain} skipped, another run has it")
                 counts["skipped"] += 1
                 continue
-            counts[_one(conn, settings, llm, sheet, run_id, company, item, log)] += 1
+            counts[_one(conn, settings, llm, sheet, run_id, company, item, report)] += 1
     except Exception as exc:
         db.finish_run(conn, run_id, "failed", redact(f"{type(exc).__name__}: {exc}"), counts)
         raise
@@ -46,53 +59,94 @@ def run(conn, settings: Settings, sheet: Sheet, trigger: str, log=print) -> dict
     return {"run_id": run_id, **counts}
 
 
-def _find_domain(sheet: Sheet, item: Work, log) -> Work | None:
-    """For a row with only a name: fill in its website, or ask the person for it."""
+def queue_waiting(conn, sheet: Sheet, run_id: int, tried: set[str]) -> list[Work]:
+    """Mark every waiting row as queued, in the Sheet and in the database."""
+    leave_alone = tried | db.busy_domains(conn)
+    waiting, stuck = sheet.find_work(leave_alone)
+    db.save_queue(conn, run_id, waiting, stuck, leave_alone)
+    return waiting
+
+
+def _find_domain(conn, sheet: Sheet, run_id: int, item: Work, log) -> Work | str:
+    """For a row with only a name: fill in its website, or say how the row ended."""
     try:
+        db.set_step(conn, run_id, item.key, "finding_website")
+        sheet.update_nameless(item.name, {"Status": sh.PROCESSING, "Notes": ""})
         domain, note = find_website.find(item.name)
         log(f"      {item.name}: {domain or 'no website'} ({note})")
         if not domain:
             sheet.update_nameless(item.name, {"Status": sh.NEEDS_WEBSITE, "Notes": note})
-            return None
+            db.stop_waiting(conn, item.key, "needs_website", note)
+            return "needs_website"
         sheet.update_nameless(item.name, {"Website": domain})
-    except Exception as exc:  # the row is unchanged, so the next run tries again
+    except Exception as exc:
         log(f"      {item.name}: lookup failed: {redact(exc, 160)}")
-        return None
-    return Work(item.name, domain, domain, note)
+        note = "Looking up the website failed. The next run tries again"
+        db.stop_waiting(conn, item.key, "pending", note)
+        try:
+            sheet.update_nameless(item.name, {"Status": sh.PENDING, "Notes": note})
+        except Exception as again:
+            log(f"      could not update the Sheet: {redact(again, 120)}")
+        return "failed"
+    found = Work(item.name, domain, domain, note)
+    db.set_queue_key(conn, item.key, found.key)
+    return found
 
 
 def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) -> str:
     """Process one claimed company. Always releases the claim and never raises."""
     log(f"run {run_id}: {item.domain} claimed")
     verdict = None
+
+    def step(name: str) -> None:
+        db.set_step(conn, run_id, item.key, name)
+
     try:
         if company["resume_from"] == "sync":
             verdict = db.latest_verdict(conn, company["id"])
             log("      verdict was already saved, only the Sheet write is left")
         else:
+            step("reading_website")
             sheet.update(item.domain, {"Status": sh.PROCESSING, "Notes": ""})
         if not verdict:
             reuse = company["resume_from"] == "judge"
             verdict = assess(conn, settings, llm, run_id, company["id"], item, reuse, log,
-                             company["website_source"])
+                             company["website_source"], step)
+        step("saving")
         sheet.update(item.domain, _verdict_cells(verdict, company["website_source"]))
     except LLMUnavailable as exc:
         log(f"      no LLM available, left {sh.PENDING}: {exc}")
-        _try_update(sheet, item.domain, sh.PENDING, "Waiting for LLM capacity; retried next run")
+        note = ("The free AI models have reached their limit for now. What was collected is saved, "
+                "and the next run continues from there")
+        _stop(conn, sheet, item, sh.PENDING, note)
         db.release(conn, company["id"], run_id, resume_from="judge", failed=False)
         return "pending"
     except Exception as exc:
-        note = redact(f"{type(exc).__name__}: {exc}", 200)
-        log(f"      failed: {note}")
-        gave_up = company["failures"] + 1 >= MAX_FAILURES and not verdict
-        _try_update(sheet, item.domain, sh.FAILED if gave_up else sh.PENDING, note)
+        problem = redact(f"{type(exc).__name__}: {exc}", 160)
+        log(f"      failed: {problem}")
+        if verdict:
+            _stop(conn, sheet, item, sh.PENDING, "The verdict is ready, but writing it to the "
+                  "Sheet failed. The next run writes it again")
+        elif company["failures"] + 1 >= MAX_FAILURES:
+            _stop(conn, sheet, item, sh.FAILED, f"Stopped after {MAX_FAILURES} failed tries "
+                  f"({problem}). To try again, clear the Status in the Sheet")
+        else:
+            _stop(conn, sheet, item, sh.PENDING, "Something went wrong, and the next run tries "
+                  f"again ({problem})")
         db.release(
             conn, company["id"], run_id, resume_from="sync" if verdict else None, failed=True
         )
         return "failed"
     db.release(conn, company["id"], run_id, resume_from=None, failed=False)
+    db.leave_queue(conn, item.key)
     log(f"      {verdict['verdict']} / {verdict['route']} / {verdict['score']} saved and synced")
     return "done"
+
+
+def _stop(conn, sheet: Sheet, item: Work, status: str, note: str) -> None:
+    """Show why a company is not finished, on the dashboard and in the Sheet."""
+    db.stop_waiting(conn, item.key, status.lower(), note)
+    _try_update(sheet, item.domain, status, note)
 
 
 def _try_update(sheet: Sheet, domain: str, status: str, note: str) -> None:
@@ -130,13 +184,13 @@ def _verdict_cells(v: dict, website_source: str | None) -> dict[str, str]:
 
 
 def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: bool, log,
-           website_source: str | None = None) -> dict:
+           website_source: str | None = None, step=lambda name: None) -> dict:
     """Signals -> evidence -> judge -> checked verdict, saving each step."""
     results = db.recent_signals(conn, company_id) if reuse_signals else []
     if results:
         log("      reusing the signals saved by the last run")
     else:
-        results = collect_signals(settings, item.name, item.domain)
+        results = collect_signals(settings, item.name, item.domain, step)
         for result in results:
             db.save_signal(conn, company_id, run_id, result)
     for r in results:
@@ -158,6 +212,7 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
         base = {k: saved[k] for k in ("reasoning", "follow_up_question", "answer", "provider",
                                       "model", "usage")}
     else:
+        step("judging")
         log(f"      judging {len(chosen)} snippets")
         reply = judge.ask(llm, item.name, item.domain, chosen)
         log(f"      judged by {reply.provider} {reply.model}, {reply.usage['total']} tokens")
@@ -198,7 +253,7 @@ def _reusable(conn, company_id: int, key: str, chosen: list[dict]) -> dict | Non
     return last if evidence.mostly_same(last["evidence"], chosen, cited) else None
 
 
-def collect_signals(settings: Settings, name: str, domain: str) -> list[SignalResult]:
+def collect_signals(settings: Settings, name: str, domain: str, step) -> list[SignalResult]:
     def read_site() -> SignalResult:
         with open_browser(settings) as browser:
             return website.collect(browser, domain)
@@ -207,6 +262,7 @@ def collect_signals(settings: Settings, name: str, domain: str) -> list[SignalRe
     # other three still run on their own.
     site = isolated(website.KIND, read_site)
     boards, orgs = site.meta.get("job_boards", []), site.meta.get("github_orgs", [])
+    step("checking_sources")
     tasks = {
         jobs.KIND: lambda: jobs.collect(name, domain, boards),
         news.KIND: lambda: news.collect(name, domain),

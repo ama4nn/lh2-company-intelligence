@@ -15,7 +15,7 @@
     </div>
     <div class="run">
       <button id="run" type="button">Run now</button>
-      <p id="run-status" role="status">Checks the Sheet for new rows</p>
+      <p id="run-status" role="status">Loading…</p>
     </div>
   </header>
   <main>
@@ -27,9 +27,9 @@
         </thead>
         <tbody id="companies"></tbody>
       </table>
-      <p id="empty" hidden>No verdicts yet. Add a company to the Sheet, then press Run now.</p>
+      <p id="empty" hidden>Nothing here yet. Add a company to the Sheet, then press Run now.</p>
     </section>
-    <article id="detail" aria-live="polite"><p class="quiet">Choose a company to see why.</p></article>
+    <article id="detail" aria-label="Details"><p class="quiet">Choose a company to see why.</p></article>
   </main>
   <footer><a href="/docs">API documentation</a></footer>
 </body>

@@ -8,6 +8,8 @@ from psycopg.types.json import Jsonb
 
 from app.signals import SignalResult
 
+CRASHED_AFTER = "5 minutes"  # no step takes this long without a sign of life
+
 
 def connect(url: str) -> psycopg.Connection:
     # autocommit: each finished step is saved at once, so a crash loses only the current step.
@@ -40,15 +42,26 @@ def start_run(conn, trigger: str) -> int:
     ).fetchone()["id"]
 
 
-def request_run(conn, trigger: str, cooldown_seconds: int) -> tuple[str, dict | None]:
-    """Returns ('new', run), ('active', the run already going) or ('cooldown', None)."""
+def heartbeat(conn, run_id: int) -> None:
+    conn.execute("UPDATE runs SET heartbeat_at = now() WHERE id = %s", (run_id,))
+
+
+def expire_runs(conn) -> None:
+    """Mark runs whose worker died, so their companies are free for the next run."""
+    conn.execute(
+        """UPDATE runs SET status = 'failed', finished_at = now(),
+             error = 'The worker stopped without finishing'
+           WHERE status IN ('queued', 'running')
+             AND GREATEST(started_at, heartbeat_at) < now() - %s::interval""",
+        (CRASHED_AFTER,),
+    )
+
+
+def request_run(conn, trigger: str, cooldown_seconds: int) -> tuple[str, dict]:
+    """Returns ('new', run), ('active', the run already going) or ('cooldown', {'seconds': n})."""
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(727402)")  # two clicks take turns
-        conn.execute(
-            """UPDATE runs SET status = 'failed', finished_at = now(),
-                 error = 'stopped without finishing'
-               WHERE status IN ('queued', 'running') AND started_at < now() - interval '20 min'"""
-        )
+        expire_runs(conn)
         active = conn.execute(
             """SELECT * FROM runs WHERE status IN ('queued', 'running')
                ORDER BY id DESC LIMIT 1"""
@@ -56,11 +69,11 @@ def request_run(conn, trigger: str, cooldown_seconds: int) -> tuple[str, dict | 
         if active:
             return "active", active
         recent = conn.execute(
-            "SELECT 1 FROM runs WHERE started_at > now() - make_interval(secs => %s) LIMIT 1",
+            """SELECT %s - EXTRACT(EPOCH FROM now() - max(started_at))::int AS seconds FROM runs""",
             (cooldown_seconds,),
         ).fetchone()
-        if recent:
-            return "cooldown", None
+        if (recent["seconds"] or 0) > 0:
+            return "cooldown", recent
         return "new", conn.execute(
             "INSERT INTO runs (trigger, status) VALUES (%s, 'queued') RETURNING *", (trigger,)
         ).fetchone()
@@ -70,8 +83,100 @@ def get_run(conn, run_id: int) -> dict | None:
     return conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,)).fetchone()
 
 
+def current_run(conn) -> dict | None:
+    """The run that is going now, or else the last one."""
+    return conn.execute(
+        """SELECT * FROM runs ORDER BY status IN ('queued', 'running') DESC, id DESC LIMIT 1"""
+    ).fetchone()
+
+
 def recent_runs(conn, limit: int = 8) -> list[dict]:
     return conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT %s", (limit,)).fetchall()
+
+
+def busy_domains(conn) -> set[str]:
+    """Companies that a live run is working on at this moment."""
+    rows = conn.execute(
+        """SELECT c.domain FROM companies c JOIN runs r ON r.id = c.claimed_by
+           WHERE c.claimed_until > now() AND r.status = 'running'"""
+    ).fetchall()
+    return {r["domain"] for r in rows}
+
+
+def save_queue(conn, run_id: int, waiting, stuck, leave_alone: set[str]) -> None:
+    """Make the queue match the Sheet: waiting rows, stuck rows, and nothing that was removed."""
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM queue WHERE key <> ALL(%s)",
+            ([*(w.key for w in waiting), *(w.key for w in stuck), *leave_alone],),
+        )
+        for position, item in enumerate(waiting):
+            conn.execute(
+                """INSERT INTO queue (key, name, run_id, state, position)
+                   VALUES (%s, %s, %s, 'queued', %s)
+                   ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, run_id = EXCLUDED.run_id,
+                     state = 'queued', step = NULL, note = '', position = EXCLUDED.position,
+                     started_at = NULL, updated_at = now()""",
+                (item.key, item.name, run_id, position),
+            )
+        for item in stuck:
+            conn.execute(
+                """INSERT INTO queue (key, name, run_id, state, note) VALUES (%s, %s, %s, %s, %s)
+                   ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, run_id = EXCLUDED.run_id,
+                     state = EXCLUDED.state, note = EXCLUDED.note, step = NULL,
+                     started_at = NULL, updated_at = now()""",
+                (item.key, item.name, run_id, item.status.lower(), item.note),
+            )
+
+
+def set_step(conn, run_id: int, key: str, step: str) -> None:
+    conn.execute(
+        """UPDATE queue SET state = 'in_progress', step = %s, run_id = %s, note = '',
+             started_at = COALESCE(started_at, now()), updated_at = now() WHERE key = %s""",
+        (step, run_id, key),
+    )
+    heartbeat(conn, run_id)
+
+
+def set_queue_key(conn, old: str, new: str) -> None:
+    """The website of a name-only row was found, so it is now tracked by its domain."""
+    with conn.transaction():
+        conn.execute("DELETE FROM queue WHERE key = %s", (new,))
+        conn.execute("UPDATE queue SET key = %s WHERE key = %s", (new, old))
+
+
+def stop_waiting(conn, key: str, state: str, note: str) -> None:
+    conn.execute(
+        """UPDATE queue SET state = %s, note = %s, step = NULL, started_at = NULL,
+             updated_at = now() WHERE key = %s""",
+        (state, note, key),
+    )
+
+
+def leave_queue(conn, key: str) -> None:
+    conn.execute("DELETE FROM queue WHERE key = %s", (key,))
+
+
+def overview(conn) -> list[dict]:
+    """Every company the dashboard shows: unfinished ones first, then results, newest first."""
+    return conn.execute(
+        """WITH latest AS (
+             SELECT DISTINCT ON (c.id) c.domain, c.name, v.verdict, v.route, v.score,
+               v.confidence, v.updated_at
+             FROM companies c JOIN verdicts v ON v.company_id = c.id
+             ORDER BY c.id, v.updated_at DESC, v.id DESC)
+           SELECT COALESCE(q.key, l.domain) AS key, COALESCE(q.name, l.name) AS name,
+             COALESCE(q.state, 'done') AS state, q.step, q.note,
+             EXTRACT(EPOCH FROM now() - q.started_at)::int AS elapsed_seconds,
+             r.status IN ('queued', 'running') AS run_is_active,
+             l.verdict, l.route, l.score, l.confidence, l.updated_at
+           FROM queue q LEFT JOIN runs r ON r.id = q.run_id
+             FULL JOIN latest l ON l.domain = q.key
+           ORDER BY array_position(ARRAY['in_progress', 'queued', 'needs_website', 'failed',
+               'pending', 'done'], COALESCE(q.state, 'done')),
+             q.position, l.updated_at DESC, key
+           LIMIT 500"""
+    ).fetchall()
 
 
 def list_companies(conn) -> list[dict]:
@@ -116,7 +221,8 @@ def claim(conn, company_id: int, run_id: int, sheet_read_at, minutes: int) -> di
         """UPDATE companies
            SET claimed_by = %(run)s, claimed_until = now() + make_interval(mins => %(minutes)s)
            WHERE id = %(id)s
-             AND (claimed_until IS NULL OR claimed_until < now())
+             AND (claimed_until IS NULL OR claimed_until < now()
+               OR NOT EXISTS (SELECT 1 FROM runs WHERE id = claimed_by AND status = 'running'))
              AND (finished_at IS NULL OR finished_at < %(read_at)s)
            RETURNING *""",
         {"run": run_id, "minutes": minutes, "id": company_id, "read_at": sheet_read_at},

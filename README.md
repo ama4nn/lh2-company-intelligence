@@ -66,6 +66,24 @@ flowchart LR
 many quotes and numbers were real (20%) and the distance from a verdict boundary (20%). It cannot go
 above 0.50 when the company's own website could not be read.
 
+## Following a run
+
+The dashboard shows every waiting company as soon as a run starts, with the step it is really at and
+the time so far. Each result appears when that company is done. The steps are saved in Postgres, so
+this also works when the worker is a separate Cloud Run job.
+
+| Sheet status | Meaning |
+|---|---|
+| _empty_ | New, not noticed yet |
+| `QUEUED` | Noticed, waiting for its turn |
+| `PROCESSING` | Being worked on now |
+| `DONE` | Verdict written |
+| `PENDING` | Not finished. The next run tries again, and Notes says why |
+| `NEEDS_WEBSITE` | Please add or correct the website |
+| `FAILED` | Stopped after 3 failed tries. Clear the Status to try again |
+
+Rows added during a run join that run.
+
 ## When something fails
 
 | Problem | What happens |
@@ -74,7 +92,8 @@ above 0.50 when the company's own website could not be read.
 | Groq's limit is reached | Wait as long as Groq asks, try once more, then use Gemini |
 | No LLM is available | The row stays `PENDING`. The next run continues from the saved signals |
 | Two runs overlap | One database update claims each company, so only one run can get it |
-| A run crashes | Its claims expire after 10 minutes and the next run takes over |
+| A run crashes | After 5 minutes without a sign of life it counts as failed, and the next run picks up its rows |
+| A news source is slow | After 12 seconds news is recorded as unavailable and the company moves on |
 | The Sheet cannot be written | The verdict is already saved. Only the write is repeated |
 | The same company is added twice | One record and one LLM call. Both rows get the result |
 
@@ -109,6 +128,7 @@ An empty Sheet gets its header row on the first run. To process a row again, cle
 |---|---|
 | `POST /runs` | Start a run. Public, at most once a minute |
 | `GET /runs/{id}` | Follow a run |
+| `GET /status` | The current or last run, and the live step of every company |
 | `GET /companies` | All verdicts |
 | `GET /companies/{domain}` | One verdict with its evidence |
 

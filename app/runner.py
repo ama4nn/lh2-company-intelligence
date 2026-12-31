@@ -15,6 +15,10 @@ from app.google_sheet import GoogleGrid
 from app.sheet import Sheet
 
 
+def open_sheet(settings: Settings) -> Sheet:
+    return Sheet(GoogleGrid(settings.sheet_id, settings.sheet_tab))
+
+
 def start(settings: Settings) -> None:
     if settings.runner == "cloud_run":
         _start_job(settings.cloud_run_job)
@@ -25,8 +29,7 @@ def start(settings: Settings) -> None:
 def _run_here(settings: Settings) -> None:
     try:
         with db.connect(settings.database_url) as conn:
-            sheet = Sheet(GoogleGrid(settings.sheet_id, settings.sheet_tab))
-            pipeline.run(conn, settings, sheet, "local")
+            pipeline.run(conn, settings, open_sheet(settings), "local")
     except Exception as exc:  # pipeline.run has already recorded a failed run
         print("run failed:", redact(exc), flush=True)
 

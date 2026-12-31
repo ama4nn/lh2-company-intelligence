@@ -73,3 +73,20 @@ ALTER TABLE companies ADD COLUMN IF NOT EXISTS website_source text;
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_status_check;
 ALTER TABLE runs ADD CONSTRAINT runs_status_check
     CHECK (status IN ('queued', 'running', 'completed', 'failed'));
+
+-- Live progress. One row per company in the Sheet that is not finished; deleted once it is done.
+-- It is stored here, not in memory, so the web app can show what a separate worker is doing.
+CREATE TABLE IF NOT EXISTS queue (
+    key        text PRIMARY KEY,               -- the domain, or 'name:...' when there is none yet
+    name       text NOT NULL,
+    run_id     bigint REFERENCES runs(id) ON DELETE SET NULL,
+    state      text NOT NULL CHECK (state IN
+                 ('queued', 'in_progress', 'pending', 'failed', 'needs_website')),
+    step       text,                           -- what the worker is doing right now
+    note       text NOT NULL DEFAULT '',       -- the plain reason, when it is not moving
+    position   integer NOT NULL DEFAULT 0,     -- order in the Sheet
+    started_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- A run that shows no sign of life for a while is treated as crashed.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS heartbeat_at timestamptz;
