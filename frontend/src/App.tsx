@@ -51,8 +51,8 @@ export function App() {
         {/* Makes room for the live card, so that it is the first thing people see. */}
         <motion.section layout="position" transition={spring}
           className={active ? "pt-8 text-center" : "pt-14 pb-4 text-center sm:pt-20"}>
-          <h1 className={`font-semibold ${active ? "text-2xl sm:text-3xl" : "text-4xl sm:text-6xl"}`}>
-            Who should LH2 talk to next?</h1>
+          <h1 className={`font-semibold ${active ? "text-2xl sm:text-3xl" : "text-4xl sm:text-5xl"}`}>
+            Identify data partners and buyers for LH2</h1>
           {!active && <p className="mx-auto mt-4 max-w-2xl text-lg text-muted sm:text-xl">
             Add a company. The app reads its website, jobs, news and GitHub, then gives you a verdict with proof.
           </p>}

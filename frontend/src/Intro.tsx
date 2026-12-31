@@ -2,26 +2,27 @@ import { Button, Modal } from "@heroui/react";
 import { motion } from "motion/react";
 import { useState } from "react";
 
-const STEPS = [
-  { title: "Add a company", text: "Type a name in the Google Sheet, or on this page.",
-    tool: "Google Sheets API",
-    why: "Signs in with a service account, which only sees Sheets shared with it." },
-  { title: "Research it", text: "Its website, job boards, news and GitHub.",
-    tool: "Playwright",
-    why: "A real browser, because many websites show no text until their scripts run." },
-  { title: "Judge it", text: "AI scores the proof, code checks every quote.",
-    tool: "Groq, with Gemini as backup",
-    why: "Free and fast. It answers in a fixed format, so code can check every claim." },
-  { title: "Show the result", text: "Verdict and next question, in the Sheet and here.",
-    tool: "React and HeroUI",
-    why: "Ready-made parts for this page left more time for the pipeline." },
-];
-
-const BASE = [
-  ["Python and FastAPI", "Start runs, answer questions and serve this page. Every request is checked."],
-  ["PostgreSQL", "Saves every step, so a stopped run can continue and no company is done twice."],
-  ["Docker", "Packs the app and its browser together, so it runs the same everywhere."],
-  ["Google Cloud", "Runs it all, and checks the Sheet for new rows every 2 minutes."],
+const STEPS: { title: string; text: string; tools: [name: string, use: string][] }[] = [
+  { title: "Add a company", text: "In the Google Sheet, or on this page.", tools: [
+    ["FastAPI", "Receives companies added on this page"],
+    ["Google Sheets API", "Reads the rows, using a service account"],
+    ["Cloud Scheduler", "Checks for new rows every 2 minutes"],
+  ] },
+  { title: "Research it", text: "Its website, job boards, news and GitHub.", tools: [
+    ["Cloud Run", "Starts a worker for each run"],
+    ["Docker", "Packs the worker together with its browser"],
+    ["Playwright", "Reads the website in a real browser"],
+  ] },
+  { title: "Judge it", text: "Fit, confidence and the reasons.", tools: [
+    ["Groq", "Runs the AI model that scores the evidence"],
+    ["Gemini", "Takes over when Groq is not available"],
+    ["Python", "Checks every quote and sets the verdict"],
+  ] },
+  { title: "Deliver the result", text: "To the Google Sheet and this page.", tools: [
+    ["PostgreSQL", "Saves the evidence, verdict and progress"],
+    ["Google Sheets API", "Writes the verdict into the row"],
+    ["React", "Shows live progress and the details"],
+  ] },
 ];
 
 const SEEN = "intro-seen";
@@ -61,13 +62,13 @@ export function Intro({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange:
   );
 }
 
-/** One path from top to bottom. The steps appear in reading order, and the line joins them. */
+/** One path from top to bottom: what happens in each step, and which tool does it. */
 function Architecture() {
   return (
     <>
       <ol>
-        {STEPS.map(({ title, text, tool, why }, i) => (
-          <motion.li key={title} className="relative flex gap-4 pb-6 last:pb-0 sm:gap-5 md:pb-3.5"
+        {STEPS.map(({ title, text, tools }, i) => (
+          <motion.li key={title} className="relative flex gap-4 pb-7 last:pb-0 sm:gap-5"
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
             transition={{ type: "spring", stiffness: 260, damping: 30, delay: 0.15 + i * 0.18 }}>
             {i < STEPS.length - 1 && <motion.span aria-hidden
@@ -76,35 +77,25 @@ function Architecture() {
               transition={{ duration: 0.25, delay: 0.3 + i * 0.18 }} />}
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-accent font-semibold text-accent-foreground">
               {i + 1}</span>
-            <div className="grid flex-1 gap-x-10 gap-y-2 md:grid-cols-[1.15fr_1fr]">
+            <div className="grid flex-1 gap-x-8 gap-y-3 md:grid-cols-[1fr_1.45fr]">
               <div>
-                <h3 className="text-xl leading-8 font-semibold">{title}</h3>
-                <p className="text-[15px] leading-snug">{text}</p>
+                <h3 className="text-xl leading-9 font-semibold">{title}</h3>
+                <p className="text-[15px] leading-snug text-muted">{text}</p>
               </div>
-              <p className="text-sm leading-snug text-muted md:pt-1.5">
-                <span className="block font-medium text-accent">{tool}</span>{why}</p>
+              <dl className="space-y-1.5 text-sm leading-snug md:pt-2">
+                {tools.map(([name, use]) => (
+                  <div key={name} className="sm:flex sm:gap-3">
+                    <dt className="shrink-0 font-medium text-accent sm:w-36">{name}</dt>
+                    <dd>{use}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
           </motion.li>
         ))}
       </ol>
-      <motion.section className="mt-5 border-t border-separator pt-4" initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }} transition={{ duration: 0.4, delay: 0.95 }}>
-        <h3 className="text-sm font-semibold">What holds it together</h3>
-        <dl className="mt-2 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-          {BASE.map(([name, text]) => (
-            <div key={name}><dt className="text-sm font-medium">{name}</dt>
-              <dd className="mt-0.5 text-[13px] leading-snug text-muted">{text}</dd></div>
-          ))}
-        </dl>
-        <p className="mt-4 text-[13px] leading-snug text-muted">
-          <span className="font-medium text-foreground">Left out on purpose:</span> LangChain. The steps
-          are always the same, so plain code is easier to test and explain.
-          {" "}<span className="font-medium text-foreground">Next:</span> a better news source, a login for
-          adding companies, and checking verdicts against labels made by hand.
-        </p>
-      </motion.section>
       {/* Fades the last visible line while there is more to scroll to. */}
-      <div aria-hidden className="pointer-events-none sticky bottom-0 h-6 bg-linear-to-t from-overlay to-transparent" />
+      <div aria-hidden className="pointer-events-none sticky -bottom-1 h-7 bg-linear-to-t from-overlay to-transparent" />
     </>
   );
 }
