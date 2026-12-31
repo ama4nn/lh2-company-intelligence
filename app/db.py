@@ -80,6 +80,14 @@ def request_run(conn, trigger: str, cooldown_seconds: int) -> tuple[str, dict]:
         ).fetchone()
 
 
+def runs_today(conn) -> int:
+    """Runs of the last 24 hours that needed a worker. Those that found nothing to do are free."""
+    return conn.execute(
+        """SELECT count(*) AS n FROM runs WHERE started_at > now() - interval '24 hours'
+             AND NOT (status = 'completed' AND summary = '{}')"""
+    ).fetchone()["n"]
+
+
 def get_run(conn, run_id: int) -> dict | None:
     return conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,)).fetchone()
 

@@ -158,6 +158,20 @@ class Sheet:
         number = len(self.grid.read())
         self.grid.write([(number, columns["Company"], name), (number, columns["Website"], website)])
 
+    def unfinished(self) -> set[tuple[str, str]]:
+        """Rows that seem to need a run, judged by the Sheet alone, without the database."""
+        columns, rows = self._rows(create_header=False)
+        found = set()
+        for _, row in rows:
+            name, website, status, verdict = (
+                row[columns[c]].strip() for c in ("Company", "Website", "Status", "Verdict"))
+            status = status.upper()
+            is_finished = status == FAILED or (status == DONE and verdict)
+            needs_person = status == NEEDS_WEBSITE and not (website and _domain(website))
+            if (name or website) and not is_finished and not needs_person:
+                found.add((name, website))
+        return found
+
     def contains(self, domain: str) -> bool:
         columns, rows = self._rows()
         return any(_domain(row[columns["Website"]]) == domain for _, row in rows)

@@ -1,6 +1,7 @@
 """The whole run on a real Postgres, with made-up signals and a made-up model reply."""
 
 import os
+from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -8,14 +9,15 @@ import pytest
 from fastapi.testclient import TestClient
 from test_sheet import MemoryGrid
 
-from app import api, db, find_website, live, pipeline, runner
+from app import api, db, find_website, live, pipeline, runner, watch
 from app.llm import LLM, LLMUnavailable, Reply
 from app.rubric import WEIGHTS
 from app.sheet import DONE, NEEDS_WEBSITE, PENDING, PROCESSING, QUEUED, Sheet, SheetError
 from app.signals import SignalResult, Snippet
 
 SETTINGS = SimpleNamespace(
-    claim_minutes=10, max_per_run=15, daily_additions=2, public_sheet_url="", repo_url="",
+    claim_minutes=10, max_per_run=15, daily_additions=2, daily_runs=9, public_sheet_url="",
+    repo_url="",
     trigger_token="secret-token", database_url="",  # noqa: S106
 )
 TEXT = "Our hospitals store 40 million patient records"
@@ -169,8 +171,9 @@ def test_api_starts_one_run_at_a_time_and_protects_the_schedule(conn, world, mon
         assert too_soon.status_code == 429 and 0 < int(too_soon.headers["Retry-After"]) <= 60
         bearer = {"Authorization": "Bearer secret-token"}
         assert client.post("/runs", headers={"Authorization": "Bearer x"}).status_code == 401
-        assert client.post("/runs", headers=bearer).status_code == 202
-        assert len(started) == 2
+        # Nothing is waiting, so the run ends at once and no worker is started or paid for.
+        assert client.post("/runs", headers=bearer).json()["status"] == "completed"
+        assert len(started) == 1
         assert client.get("/companies").json()[0]["domain"] == "good.com"
         assert client.get("/companies/www.good.com").json()["route"] == "both"
         assert client.get("/companies/unknown.com").status_code == 404
@@ -344,3 +347,37 @@ def test_the_live_card_shows_what_the_worker_reports(conn, world, client):
     assert status["live"] is None and status["run"]["summary"]["done"] == 1
     texts = {r["topic"]: r["text"] for r in db.get_activity(conn, "good.com")}
     assert texts["quotes"] == "10 of 10 quotes checked word for word and found real"
+
+
+def test_new_rows_start_a_run_by_themselves(conn, world, client, monkeypatch):
+    connects = []
+    monkeypatch.setattr(api.db, "connect", lambda url: connects.append(1) or nullcontext(conn))
+    monkeypatch.setattr(watch, "watch", watch.Watch())
+
+    def check(minutes=2):
+        watch.watch.checked -= 60 * minutes
+        watch.watch.asked = {r: t - 60 * minutes for r, t in watch.watch.asked.items()}
+        return client.post("/check").json()["started"]
+
+    assert check() and client.started == [1]
+    assert not check()  # that run is still going
+    go(conn, client.grid)
+    del connects[:]
+    assert not check() and connects == []  # nothing new, so the database can sleep
+    client.grid.rows.append(["New", "new.com", *[""] * 10])
+    assert check() and not client.post("/check").json()["started"]
+    world.llm_down = True
+    go(conn, client.grid)
+    assert client.grid.rows[2][2] == PENDING
+    assert not check() and check(minutes=31)  # unfinished rows are tried again, but not at once
+    assert len(client.started) == 3
+
+
+def test_runs_per_day_are_limited(conn, world, client, monkeypatch):
+    monkeypatch.setattr(SETTINGS, "daily_runs", 1)
+    assert client.post("/runs").status_code == 202
+    assert client.post("/companies", json={"name": "A", "website": "a.com"}).status_code == 202
+    go(conn, client.grid)  # the added company joined the run that was going
+    full = client.post("/companies", json={"name": "B", "website": "b.com"})
+    assert full.status_code == 429 and "runs" in full.json()["detail"]
+    assert len(client.grid.rows) == 3 and client.started == [1]

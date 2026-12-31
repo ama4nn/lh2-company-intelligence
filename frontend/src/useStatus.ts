@@ -49,8 +49,12 @@ export function useStatus() {
     setStarting(true);
     setMessage("Checking the Sheet for new companies…");
     try {
-      await api("/runs", {});
+      const reply = await api<{ status: string }>("/runs", {});
       await refresh();
+      if (reply.status === "completed") {
+        setStarting(false);
+        setMessage("Nothing new in the Sheet. Every company is up to date.");
+      }
     } catch (error) {
       const seconds = error instanceof ApiError ? error.retryAfter : 0;
       if (seconds > 0) {

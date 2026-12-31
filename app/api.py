@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import config, db, live, pipeline, rubric, runner
+from app import config, db, live, pipeline, rubric, runner, watch
 from app.netguard import UnsafeTarget, normalize_domain
 from app.sheet import SheetError, Work, squash_spaces
 
@@ -97,7 +97,40 @@ def start_run(conn: Conn, authorization: Annotated[str | None, Header()] = None)
                   0 if trusted else PUBLIC_COOLDOWN_SECONDS)
 
 
+@app.post("/check")
+def check_sheet() -> dict:
+    """Start a run if the Sheet has a row that needs one. Called by Cloud Scheduler."""
+    settings = config.load()
+    try:
+        rows = watch.watch.due(
+            lambda: runner.open_sheet(settings, waits=(0,), timeout=8).unfinished())
+    except SheetError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not rows:
+        return {"started": False}
+    with db.connect(settings.database_url) as conn:
+        try:
+            reply = _begin(conn, settings, "sheet", 0)
+        except HTTPException:
+            watch.watch.started(rows)  # not again every 2 minutes
+            raise
+    if not reply["already_running"]:  # otherwise look again: that run may have ended too early
+        watch.watch.started(rows)
+    return {"started": not reply["already_running"], "run_id": reply["run_id"]}
+
+
+def _limit_runs(conn, settings) -> None:
+    """Joining a run that is already going is always allowed."""
+    db.expire_runs(conn)
+    run = db.current_run(conn)
+    is_active = run and run["status"] in ("queued", "running")
+    if not is_active and db.runs_today(conn) >= settings.daily_runs:
+        raise HTTPException(429, "Today's limit of runs is reached. Waiting companies continue "
+                                 "tomorrow")
+
+
 def _begin(conn, settings, trigger: str, cooldown: int) -> dict:
+    _limit_runs(conn, settings)
     state, run = db.request_run(conn, trigger, cooldown)
     if state == "cooldown":
         raise HTTPException(
@@ -107,7 +140,9 @@ def _begin(conn, settings, trigger: str, cooldown: int) -> dict:
     if state == "new":
         try:
             # Shown at once, because a Cloud Run worker needs a while to start.
-            pipeline.queue_waiting(conn, runner.open_sheet(settings), run["id"], set())
+            if not pipeline.queue_waiting(conn, runner.open_sheet(settings), run["id"], set()):
+                db.finish_run(conn, run["id"], "completed")  # nothing to do, so no worker to pay
+                return {"run_id": run["id"], "status": "completed", "already_running": False}
         except Exception as exc:  # the worker reads the Sheet itself, and reports what is wrong
             print("could not show the queue early:", config.redact(exc), flush=True)
         try:
@@ -160,6 +195,7 @@ def _add_to_sheet(conn, settings, name: str, website: str) -> tuple[str, bool]:
         if db.additions_today(conn) >= settings.daily_additions:
             raise HTTPException(429, f"Today's limit of {settings.daily_additions} added companies "
                                      "is reached. You can still add a row to the Sheet")
+        _limit_runs(conn, settings)
         sheet.add(item.name, website)
         conn.execute("INSERT INTO additions DEFAULT VALUES")
     live.view.forget()
