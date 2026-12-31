@@ -91,7 +91,7 @@ export function App() {
 
         <HowItWorks links={status?.links} />
       </main>
-      <Intro isOpen={introOpen} onOpenChange={setIntroOpen} />
+      <Intro isOpen={introOpen} onOpenChange={setIntroOpen} links={status?.links} />
       <DetailDrawer name={open?.name ?? null} company={shown} onClose={() => setOpen(null)} />
     </>
   );

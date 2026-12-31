@@ -7,7 +7,7 @@ the proof, and what should we ask next?
 | | |
 |---|---|
 | Live app | https://lh2-web-902432435556.us-central1.run.app |
-| Google Sheet | Shared with the LH2 team directly, because anyone with the link can edit it |
+| Google Sheet | https://docs.google.com/spreadsheets/d/1OaWDgtvI9w79-PPQDE7DxvzfjKDTXAtnPMyixXQjEJM/edit (anyone with the link can edit) |
 | Demo video | _to be added_ |
 
 > **Status:** live on Google Cloud Run. New rows in the Sheet start by themselves within 2 minutes and

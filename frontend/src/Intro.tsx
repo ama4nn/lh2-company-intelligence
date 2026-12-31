@@ -1,6 +1,8 @@
-import { Button, Modal } from "@heroui/react";
+import { Button, buttonVariants, Modal } from "@heroui/react";
+import { Code, Table2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
+import type { Status } from "./api";
 
 const STEPS: { title: string; text: string; tools: [name: string, use: string][] }[] = [
   { title: "Add a company", text: "In the Google Sheet, or on this page.", tools: [
@@ -38,7 +40,11 @@ export function useIntro() {
   }] as const;
 }
 
-export function Intro({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange: (open: boolean) => void }) {
+export function Intro({ isOpen, onOpenChange, links }: {
+  isOpen: boolean; onOpenChange: (open: boolean) => void; links: Status["links"] | undefined;
+}) {
+  const shown = ([[Table2, "Google Sheet", links?.sheet], [Code, "GitHub code", links?.code]] as const)
+    .filter(([, , url]) => url?.startsWith("https://"));
   return (
     <Modal.Backdrop variant="blur" isOpen={isOpen} onOpenChange={onOpenChange}>
       <Modal.Container scroll="inside" className="sm:w-full sm:p-6">
@@ -46,14 +52,21 @@ export function Intro({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange:
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Heading className="pr-10 text-3xl font-semibold">
-              Hello LH2 Team, Amaan here.</Modal.Heading>
+              Hi LH2 Team, happy New Year to all of you!</Modal.Heading>
             <p className="max-w-2xl text-[15px] leading-snug text-balance text-muted">
-              I built this for the Automation Intern task. Give it a company, and it finds out whether
-              LH2 should reach out, with quotes as proof.
+              Amaan here. I built this for the Automation Intern task. Give it a company, and it finds
+              out whether LH2 should reach out, with quotes as proof.
             </p>
           </Modal.Header>
           <Modal.Body className="pt-4 text-foreground"><Architecture /></Modal.Body>
-          <Modal.Footer>
+          <Modal.Footer className="flex-wrap">
+            {shown.length > 0 && <div className="flex gap-2 max-sm:w-full sm:mr-auto">
+              {shown.map(([Icon, label, url]) => (
+                <a key={label} href={url} target="_blank" rel="noopener noreferrer"
+                  className={buttonVariants({ variant: "secondary", className: "max-sm:flex-1" })}>
+                  <Icon className="size-4" aria-hidden />{label}</a>
+              ))}
+            </div>}
             <Button slot="close" className="w-full sm:w-auto">Try it</Button>
           </Modal.Footer>
         </Modal.Dialog>
