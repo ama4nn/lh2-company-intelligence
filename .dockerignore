@@ -2,6 +2,9 @@
 !pyproject.toml
 !uv.lock
 !app/
+!frontend/
 !fixtures/
+app/web
+**/node_modules
 **/__pycache__
 **/.env*

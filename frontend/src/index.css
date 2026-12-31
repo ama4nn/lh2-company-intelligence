@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+@import "@fontsource-variable/inter";
+
+/* Follows the visitor's system setting, so no theme script is needed. */
+@layer base {
+  :root {
+    --radius: 0.6rem;
+    --accent: #0071e3;
+    --background: #f5f5f7;
+    --foreground: #1d1d1f;
+    --muted: #6e6e73;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", sans-serif;
+    font-feature-settings: "cv11", "ss03";
+    -webkit-font-smoothing: antialiased;
+  }
+  [data-theme="dark"] {
+    --background: #000000;
+    --foreground: #f5f5f7;
+    --surface: #1c1c1e;
+    --overlay: #1c1c1e;
+    --muted: #98989d;
+    --accent: #2997ff;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    min-height: 100dvh;
+    letter-spacing: -0.011em;
+  }
+  h1, h2, h3 { letter-spacing: -0.022em; text-wrap: balance; }
+}
+
+/* The dot that shows a run is going. */
+@keyframes ping-soft {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+.live-dot { position: relative; width: 8px; height: 8px; border-radius: 99px; background: var(--success); }
+.live-dot::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit;
+  animation: ping-soft 1.8s ease-out infinite;
+}
+
+/* A light band over the page picture, only while the app is reading that website. */
+@keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(420%); } }
+.scan {
+  position: absolute; inset: 0 0 auto; height: 28%; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--accent) 22%, transparent));
+  border-bottom: 1.5px solid color-mix(in oklab, var(--accent) 70%, transparent);
+  animation: scan 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot::after, .scan { animation: none; }
+  .scan { display: none; }
+}

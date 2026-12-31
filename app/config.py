@@ -27,6 +27,9 @@ class Settings:
     runner: str
     cloud_run_job: str
     trigger_token: str = field(repr=False)
+    daily_additions: int
+    public_sheet_url: str
+    repo_url: str
     claim_minutes: int
     max_per_run: int
     browser_cdp_url: str = field(repr=False)
@@ -53,6 +56,11 @@ def load() -> Settings:
         # projects/PROJECT/locations/REGION/jobs/NAME
         cloud_run_job=os.getenv("CLOUD_RUN_JOB", "").strip(),
         trigger_token=os.getenv("TRIGGER_TOKEN", "").strip(),
+        # How many companies the public dashboard may add in 24 hours, in total.
+        daily_additions=int(os.getenv("DAILY_ADDITIONS", "20")),
+        # Links shown on the dashboard. Left out when empty.
+        public_sheet_url=os.getenv("PUBLIC_SHEET_URL", "").strip(),
+        repo_url=os.getenv("REPO_URL", "").strip(),
         claim_minutes=int(os.getenv("CLAIM_MINUTES", "10")),
         max_per_run=int(os.getenv("MAX_PER_RUN", "15")),
         browser_cdp_url=os.getenv("BROWSER_CDP_URL", "").strip(),

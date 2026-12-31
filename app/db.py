@@ -166,8 +166,60 @@ def set_step(conn, run_id: int, key: str, step: str) -> None:
 def set_queue_key(conn, old: str, new: str) -> None:
     """The website of a name-only row was found, so it is now tracked by its domain."""
     with conn.transaction():
-        conn.execute("DELETE FROM queue WHERE key = %s", (new,))
-        conn.execute("UPDATE queue SET key = %s WHERE key = %s", (new, old))
+        for table in ("queue", "activity"):
+            conn.execute(f"DELETE FROM {table} WHERE key = %s", (new,))  # noqa: S608
+            conn.execute(f"UPDATE {table} SET key = %s WHERE key = %s", (new, old))  # noqa: S608
+
+
+def clear_activity(conn, key: str) -> None:
+    conn.execute("DELETE FROM activity WHERE key = %s", (key,))
+    conn.execute("DELETE FROM screenshots WHERE key = %s", (key,))
+
+
+def save_activity(conn, key: str, topic: str, text: str, status: str) -> None:
+    conn.execute(
+        """INSERT INTO activity (key, topic, text, status) VALUES (%s, %s, %s, %s)
+           ON CONFLICT (key, topic) DO UPDATE SET text = EXCLUDED.text, status = EXCLUDED.status""",
+        (key, topic, text, status),
+    )
+
+
+def get_activity(conn, key: str) -> list[dict]:
+    return conn.execute(
+        "SELECT topic, text, status FROM activity WHERE key = %s ORDER BY id", (key,)
+    ).fetchall()
+
+
+def save_screenshot(conn, key: str, url: str, image: bytes) -> None:
+    conn.execute(
+        """INSERT INTO screenshots (key, url, image) VALUES (%s, %s, %s)
+           ON CONFLICT (key) DO UPDATE SET url = EXCLUDED.url, image = EXCLUDED.image,
+             taken_at = now()""",
+        (key, url, image),
+    )
+
+
+def screenshot_info(conn, key: str) -> dict | None:
+    return conn.execute(
+        """SELECT url, (EXTRACT(EPOCH FROM taken_at) * 1000)::bigint AS version
+           FROM screenshots WHERE key = %s""",
+        (key,),
+    ).fetchone()
+
+
+def get_screenshot(conn, key: str) -> bytes | None:
+    row = conn.execute("SELECT image FROM screenshots WHERE key = %s", (key,)).fetchone()
+    return bytes(row["image"]) if row else None
+
+
+def additions_today(conn) -> int:
+    return conn.execute(
+        "SELECT count(*) AS n FROM additions WHERE added_at > now() - interval '24 hours'"
+    ).fetchone()["n"]
+
+
+def save_counts(conn, run_id: int, counts: dict) -> None:
+    conn.execute("UPDATE runs SET summary = %s WHERE id = %s", (Jsonb(counts), run_id))
 
 
 def stop_waiting(conn, key: str, state: str, note: str) -> None:

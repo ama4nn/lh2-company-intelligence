@@ -4,7 +4,7 @@ Nothing that goes wrong with one company stops the others.
 """
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 
 from app import confidence, db, evidence, find_website, judge, rubric
@@ -12,6 +12,7 @@ from app import sheet as sh
 from app.browser import open_browser
 from app.config import Settings, redact
 from app.llm import LLM, LLMUnavailable
+from app.progress import LiveProgress, Progress
 from app.sheet import Sheet, SheetError, Work
 from app.signals import SignalResult, github, isolated, jobs, news, website
 
@@ -49,6 +50,7 @@ def run(conn, settings: Settings, open_sheet: Callable[[], Sheet], trigger: str,
                 item = _find_domain(conn, sheet, run_id, item, report)
                 if isinstance(item, str):
                     counts[item] += 1
+                    db.save_counts(conn, run_id, counts)
                     continue
                 tried.add(item.key)
             company_id = db.upsert_company(conn, item.domain, item.name, item.website_source)
@@ -58,6 +60,7 @@ def run(conn, settings: Settings, open_sheet: Callable[[], Sheet], trigger: str,
                 counts["skipped"] += 1
                 continue
             counts[_one(conn, settings, llm, sheet, run_id, company, item, report)] += 1
+            db.save_counts(conn, run_id, counts)
     except Exception as exc:
         reason = str(exc) if isinstance(exc, SheetError) else f"{type(exc).__name__}: {exc}"
         db.finish_run(conn, run_id, "failed", redact(reason), counts)
@@ -77,8 +80,11 @@ def queue_waiting(conn, sheet: Sheet, run_id: int, tried: set[str]) -> list[Work
 
 def _find_domain(conn, sheet: Sheet, run_id: int, item: Work, log) -> Work | str:
     """For a row with only a name: fill in its website, or say how the row ended."""
+    progress = LiveProgress(conn, run_id, item.key)
     try:
-        db.set_step(conn, run_id, item.key, "finding_website")
+        progress.start()
+        progress.step("finding_website")
+        progress.say("lookup", f"Looking for the website of {item.name}", "now")
         sheet.update_nameless(item.name, {"Status": sh.PROCESSING, "Notes": ""})
         domain, note = find_website.find(item.name)
         log(f"      {item.name}: {domain or 'no website'} ({note})")
@@ -101,6 +107,7 @@ def _find_domain(conn, sheet: Sheet, run_id: int, item: Work, log) -> Work | str
             log(f"      could not update the Sheet: {redact(again, 120)}")
         return "failed"
     found = Work(item.name, domain, domain, note)
+    progress.say("lookup", f"Found the website: {domain}")
     db.set_queue_key(conn, item.key, found.key)
     return found
 
@@ -110,24 +117,29 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
     log(f"run {run_id}: {item.domain} claimed")
     verdict = None
 
-    def step(name: str) -> None:
-        if name == "judging" and _is_gone(sheet, item.domain):
-            raise _Removed  # before spending a model call on it
-        db.set_step(conn, run_id, item.key, name)
+    class Watched(LiveProgress):
+        def step(self, name: str) -> None:
+            if name == "judging" and _is_gone(sheet, item.domain):
+                raise _Removed  # before spending a model call on it
+            super().step(name)
 
+    progress = Watched(conn, run_id, item.key)
     try:
+        if not item.website_source:  # otherwise the website lookup already started the feed
+            progress.start()
         if company["resume_from"] == "sync":
             verdict = db.latest_verdict(conn, company["id"])
             log("      verdict was already saved, only the Sheet write is left")
         else:
-            step("reading_website")
+            progress.step("reading_website")
             if not sheet.update(item.domain, {"Status": sh.PROCESSING, "Notes": ""}):
                 raise _Removed
         if not verdict:
             reuse = company["resume_from"] == "judge"
             verdict = assess(conn, settings, llm, run_id, company["id"], item, reuse, log,
-                             company["website_source"], step)
-        step("saving")
+                             company["website_source"], progress)
+        progress.step("saving")
+        progress.say("save", "Writing the verdict to the Google Sheet", "now")
         if not sheet.update(item.domain, _verdict_cells(verdict, company["website_source"])):
             raise _Removed
     except _Removed:
@@ -158,6 +170,7 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
             conn, company["id"], run_id, resume_from="sync" if verdict else None, failed=True
         )
         return "failed"
+    progress.say("save", "Verdict written to the Google Sheet")
     db.release(conn, company["id"], run_id, resume_from=None, failed=False)
     db.leave_queue(conn, item.key)
     log(f"      {verdict['verdict']} / {verdict['route']} / {verdict['score']} saved and synced")
@@ -212,13 +225,15 @@ def _verdict_cells(v: dict, website_source: str | None) -> dict[str, str]:
 
 
 def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: bool, log,
-           website_source: str | None = None, step=lambda name: None) -> dict:
+           website_source: str | None = None, progress: Progress | None = None) -> dict:
     """Signals -> evidence -> judge -> checked verdict, saving each step."""
+    progress = progress or Progress()
     results = db.recent_signals(conn, company_id) if reuse_signals else []
     if results:
+        progress.say("reuse", "Using the research saved by the last run")
         log("      reusing the signals saved by the last run")
     else:
-        results = collect_signals(settings, item.name, item.domain, step)
+        results = collect_signals(settings, item.name, item.domain, progress)
         for result in results:
             db.save_signal(conn, company_id, run_id, result)
     for r in results:
@@ -236,11 +251,17 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
     if saved:
         # No LLM call. The rules are plain code, so they are applied again for free.
         chosen, key = saved["evidence"], saved["evidence_hash"]
+        progress.say("judge", "Little has changed, so the saved scores still apply")
         log("      evidence (nearly) unchanged, reusing the model's saved scores (no LLM call)")
         base = {k: saved[k] for k in ("reasoning", "follow_up_question", "answer", "provider",
                                       "model", "usage")}
     else:
-        step("judging")
+        progress.step("judging")
+        scoring = f"The AI is scoring the {len(chosen)} strongest passages"
+        progress.say("judge", scoring, "now")
+        llm.on_wait = lambda seconds: progress.say(
+            "judge", f"Waiting {seconds:.0f} s for the free AI model's rate limit" if seconds
+            else scoring, "now")
         log(f"      judging {len(chosen)} snippets")
         reply = judge.ask(llm, item.name, item.domain, chosen)
         log(f"      judged by {reply.provider} {reply.model}, {reply.usage['total']} tokens")
@@ -252,6 +273,12 @@ def assess(conn, settings, llm, run_id, company_id, item: Work, reuse_signals: b
         }
     site_was_read = any(r.kind == website.KIND and r.status == "ok" for r in results)
     checked = rubric.evaluate(base["answer"], chosen, site_was_read)
+    if not saved:
+        real = sum(len(c["citations"]) for side in checked["sides"].values()
+                   for c in side["criteria"].values())
+        total = real + len(checked["rejected_citations"])
+        progress.say("judge", f"The AI scored {len(chosen)} passages")
+        progress.say("quotes", f"{real} of {total} quotes checked word for word and found real")
     trust = confidence.calculate(
         checked, base["answer"], chosen, [r.kind for r in results if r.status == "ok"],
         website_was_guessed=bool(website_source),
@@ -281,24 +308,61 @@ def _reusable(conn, company_id: int, key: str, chosen: list[dict]) -> dict | Non
     return last if evidence.mostly_same(last["evidence"], chosen, cited) else None
 
 
-def collect_signals(settings: Settings, name: str, domain: str, step) -> list[SignalResult]:
+def collect_signals(settings: Settings, name: str, domain: str,
+                    progress: Progress) -> list[SignalResult]:
     def read_site() -> SignalResult:
         with open_browser(settings) as browser:
-            return website.collect(browser, domain)
+            return website.collect(browser, domain, progress)
 
     # The website goes first because it may link to the job board and GitHub. If it fails, the
     # other three still run on their own.
     site = isolated(website.KIND, read_site)
     boards, orgs = site.meta.get("job_boards", []), site.meta.get("github_orgs", [])
-    step("checking_sources")
+    _say_website(progress, site)
+    progress.step("checking_sources")
     tasks = {
         jobs.KIND: lambda: jobs.collect(name, domain, boards),
         news.KIND: lambda: news.collect(name, domain),
         github.KIND: lambda: github.collect(name, domain, orgs),
     }
     with ThreadPoolExecutor(max_workers=3) as pool:
-        others = [pool.submit(isolated, kind, work) for kind, work in tasks.items()]
-        return [site, *(f.result() for f in others)]
+        others = {}
+        for kind, work in tasks.items():
+            progress.say(kind, f"Checking {SOURCES[kind]}", "now")
+            others[pool.submit(isolated, kind, work)] = kind
+        found = {}
+        for future in as_completed(others):  # each one is reported as soon as it answers
+            result = found[others[future]] = future.result()
+            _say_source(progress, result)
+        return [site, *(found[kind] for kind in tasks)]
+
+
+SOURCES = {jobs.KIND: "job boards", news.KIND: "the news", github.KIND: "GitHub"}
+
+
+def _count(number: int, thing: str) -> str:
+    return f"{number:,} {thing}{'' if number == 1 else 's'}"
+
+
+def _say_website(progress: Progress, site: SignalResult) -> None:
+    pages = len(site.meta.get("pages", []))
+    if site.status == "ok":
+        text = f"Found {_count(len(site.snippets), 'passage')} on {_count(pages, 'page')}"
+        progress.say("website", text)
+    else:
+        text = {"blocked": "The website does not allow automated visits",
+                "empty": "The website has almost no readable text"}.get(
+                    site.status, "The website could not be opened")
+        progress.say("page0", text, "miss")
+
+
+def _say_source(progress: Progress, r: SignalResult) -> None:
+    where = SOURCES[r.kind].removeprefix("the ").capitalize().replace("Github", "GitHub")
+    if r.status == "ok":
+        progress.say(r.kind, f"{where}: {_count(len(r.snippets), 'finding')}")
+    else:
+        text = "nothing found" if r.status == "empty" else "no answer in time"
+        progress.say(r.kind, f"{where}: {text}", "miss")
 
 
 def _nothing_found(item: Work, gaps_note: str) -> dict:

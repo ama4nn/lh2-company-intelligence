@@ -50,6 +50,21 @@ Why the project is built this way. Newest first within each section.
   permissions.
 
 ## Web app and tests
+- **The page is built with HeroUI and Motion.** The first version was plain HTML and looked like a
+  quick prototype. HeroUI gives accessible, ready-made parts under an open licence. The cost is a
+  build step, which runs inside Docker, so nobody needs Node installed.
+- **The live card only shows things that happened.** Each line is written by the worker when it does
+  that step, and the picture is a screenshot from its own browser. There is no percentage or
+  made-up countdown.
+- **Visitors can add companies, 20 a day in total.** Reviewers can try the app without opening the
+  Sheet. The limit is counted in Postgres and protects the free Groq quota. The risk: someone can
+  use up the day's additions, or add a company we would not choose.
+- **Screenshots are public and replaced.** Only the last picture of each company is kept, at low
+  quality. A visitor can add any public website, so its picture can appear on the dashboard.
+- **The browser now loads images and fonts.** Without them the screenshots looked broken. Video and
+  audio are still skipped.
+- **Inline styles are allowed, inline scripts are not.** HeroUI adds small styles while running.
+  Scripts can still only come from our own files.
 - **The "Run now" button is public, but limited.** Reviewers can try it without a password. Only one
   run can be active, and there is a one-minute wait between runs. The GitHub schedule uses a token.
 - **The web app queues a run and a worker picks it up.** Only `app/runner.py` knows where it is

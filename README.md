@@ -1,6 +1,6 @@
 # Company intelligence for LH2
 
-Add a company to a Google Sheet. The pipeline reads four public sources, stores what it finds, and
+Add a company to a Google Sheet, or on the dashboard. The pipeline reads four public sources, stores what it finds, and
 writes back a verdict: is this company worth LH2's outreach, how sure are we, what is the proof, and
 what should we ask next?
 
@@ -68,9 +68,15 @@ above 0.50 when the company's own website could not be read.
 
 ## Following a run
 
-The dashboard shows every waiting company as soon as a run starts, with the step it is really at and
-the time so far. Each result appears when that company is done. The steps are saved in Postgres, so
-this also works when the worker is a separate Cloud Run job.
+While a run is active, the dashboard shows a live card with:
+
+- the page our browser has open, as a real screenshot
+- a line for each thing the worker does, such as "Read qure.ai/about-us" or "GitHub: 1 finding"
+- the stage it is at, the time so far, and which companies are next
+
+There is no percentage, because nobody can know one. Every line is written by the worker at the
+moment it happens and saved in Postgres, so this also works when the worker is a separate Cloud Run
+job. Each result appears when that company is done.
 
 | Sheet status | Meaning |
 |---|---|
@@ -112,6 +118,7 @@ typing over it.
 | Groq `gpt-oss-120b` | Free, fast, and guarantees that answers match our schema |
 | Gemini as backup | A separate free quota. It is often overloaded, so it is not the first choice |
 | Google Cloud Run | Room for a browser, and no key file needed to edit the Sheet |
+| React, HeroUI, Motion | Ready-made accessible components with a clean look. Built once, served by FastAPI |
 | No agent framework | The steps are fixed, so plain code is easier to test and explain |
 
 [DECISIONS.md](DECISIONS.md) has the longer reasons, including what was tried and dropped.
@@ -128,15 +135,21 @@ docker compose up web                      # dashboard on http://localhost:8080
 docker compose run --rm pipeline run       # or one run from the command line
 ```
 
+Docker builds the dashboard from [`frontend/`](frontend). Without Docker, run `npm ci` and
+`npm run build` in that folder first. Two optional settings, `PUBLIC_SHEET_URL` and `REPO_URL`, add
+links to the page.
+
 An empty Sheet gets its header row on the first run. To process a row again, clear its Status.
 
 | API | |
 |---|---|
 | `POST /runs` | Start a run. Public, at most once a minute |
+| `POST /companies` | Add a company to the Sheet and start a run. Public, 20 a day for all visitors together |
 | `GET /runs/{id}` | Follow a run |
-| `GET /status` | The current or last run, and the live step of every company |
+| `GET /status` | The current or last run, the live step of every company, and the live card |
 | `GET /companies` | All verdicts ever saved, also for companies no longer in the Sheet |
 | `GET /companies/{domain}` | One verdict with its evidence |
+| `GET /screenshots/{domain}` | The last picture of the company's website |
 
 Tests: `uv run pytest`. Set `TEST_DATABASE_URL` to a **throwaway** Postgres to include the database
 tests, because they delete its tables.
@@ -156,4 +169,5 @@ tests, because they delete its tables.
 - **News is the weakest signal.** GDELT often refuses requests. A licensed news API would fix it.
 - **Large sites often block bots**, so famous companies can end as `insufficient_evidence`. Official
   sources such as company filings would help.
+- **Anyone with the link can add companies**, up to the daily limit. A real product would need a login.
 - **Borderline scores can still move** when a company's pages change a lot.

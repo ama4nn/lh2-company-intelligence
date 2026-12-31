@@ -18,6 +18,10 @@ __pycache__/
 dist/
 build/
 
+# Dashboard: installed packages, and the build (Docker makes its own)
+node_modules/
+app/web/
+
 # Local output, editor and OS files
 out/
 *.log

@@ -15,13 +15,14 @@ from playwright.sync_api import Error as PlaywrightError
 
 from app.config import redact
 from app.netguard import host_is_public, is_public_ip
+from app.progress import Progress
 from app.signals import SignalResult, Snippet, github, isolated, jobs
 
 KIND = "website"
 MAX_EXTRA_PAGES = 4
 NAV_TIMEOUT_MS = 20_000
 MAX_SECONDS = 75
-SKIP_RESOURCES = {"image", "media", "font"}
+SKIP_RESOURCES = {"media"}  # images and fonts are loaded so that the screenshots look right
 
 # At most one page per group, so each visit covers a different question.
 PAGE_GROUPS = [
@@ -74,11 +75,12 @@ EXTRACT_JS = """
 """
 
 
-def collect(browser: Browser, domain: str) -> SignalResult:
-    return isolated(KIND, lambda: _collect(browser, domain, time.monotonic()))
+def collect(browser: Browser, domain: str, progress: Progress | None = None) -> SignalResult:
+    return isolated(
+        KIND, lambda: _collect(browser, domain, time.monotonic(), progress or Progress()))
 
 
-def _collect(browser: Browser, domain: str, started: float) -> SignalResult:
+def _collect(browser: Browser, domain: str, started: float, progress: Progress) -> SignalResult:
     if not (host_is_public(domain) or host_is_public(f"www.{domain}")):
         return SignalResult(KIND, "error", error="domain does not resolve to a public address")
 
@@ -87,6 +89,7 @@ def _collect(browser: Browser, domain: str, started: float) -> SignalResult:
         context.set_default_timeout(NAV_TIMEOUT_MS)
         context.route("**/*", _guard)
         page = context.new_page()
+        progress.say("page0", f"Opening {domain}", "now")
 
         status = _open_home(page, domain)
         home_url = page.url
@@ -98,24 +101,32 @@ def _collect(browser: Browser, domain: str, started: float) -> SignalResult:
         if not robots.can_fetch("*", home_url):
             return SignalResult(KIND, "blocked", error="robots.txt does not allow the homepage")
 
+        progress.say("page0", f"Read {_short(home_url)}")
+        _show(page, progress)
         links = _choose_links(page, home_url, site_host, robots)
         snippets, html = _extract(page), page.content()
         visited, failed = [home_url], {}
-        for url in links:
+        for number, url in enumerate(links, start=1):
             if time.monotonic() - started > MAX_SECONDS:
                 failed[url] = "time budget used up"
                 continue
+            topic = f"page{number}"
+            progress.say(topic, f"Opening {_short(url)}", "now")
             try:
                 status = _goto(page, url)
                 problem = _page_problem(page, status)
                 if problem:
                     failed[url] = problem
+                    progress.say(topic, f"{_short(url)} could not be read", "miss")
                     continue
+                progress.say(topic, f"Read {_short(url)}")
+                _show(page, progress)
                 snippets += _extract(page)
                 html += page.content()
                 visited.append(page.url)
             except (PlaywrightError, ValueError) as exc:
                 failed[url] = redact(exc, 160)
+                progress.say(topic, f"{_short(url)} did not open", "miss")
     finally:
         context.close()
 
@@ -127,6 +138,18 @@ def _collect(browser: Browser, domain: str, started: float) -> SignalResult:
     if chars < 300:
         return SignalResult(KIND, "empty", unique, "almost no readable text", meta=meta)
     return SignalResult(KIND, "ok", unique, meta=meta)
+
+
+def _short(url: str) -> str:
+    parts = urlsplit(url)
+    return (parts.hostname or "").removeprefix("www.") + parts.path.rstrip("/")
+
+
+def _show(page: Page, progress: Progress) -> None:
+    try:
+        progress.page(page.url, page.screenshot(type="jpeg", quality=55, timeout=5_000))
+    except PlaywrightError:
+        pass  # a missing picture is no reason to lose the text
 
 
 def _guard(route: Route) -> None:

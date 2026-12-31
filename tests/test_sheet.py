@@ -23,6 +23,8 @@ class MemoryGrid:
 
     def write(self, cells):
         for row, column, text in cells:
+            while row >= len(self.rows):
+                self.rows.append([""] * len(HEADERS))
             self.rows[row][column] = text
 
 

@@ -90,3 +90,26 @@ CREATE TABLE IF NOT EXISTS queue (
 );
 -- A run that shows no sign of life for a while is treated as crashed.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS heartbeat_at timestamptz;
+
+-- What the worker did for a company, in plain words. One line per topic: "Opening acme.com/about"
+-- turns into "Read acme.com/about". Cleared when the company is researched again.
+CREATE TABLE IF NOT EXISTS activity (
+    id     bigint GENERATED ALWAYS AS IDENTITY,  -- order in which things started
+    key    text NOT NULL,                        -- same key as in queue
+    topic  text NOT NULL,
+    text   text NOT NULL,
+    status text NOT NULL CHECK (status IN ('now', 'ok', 'miss')),
+    PRIMARY KEY (key, topic)
+);
+-- The last page the browser had open, one per company.
+CREATE TABLE IF NOT EXISTS screenshots (
+    key      text PRIMARY KEY,
+    url      text NOT NULL,
+    image    bytea NOT NULL,
+    taken_at timestamptz NOT NULL DEFAULT now()
+);
+-- Companies added from the public dashboard, to keep a daily limit.
+CREATE TABLE IF NOT EXISTS additions (
+    id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    added_at timestamptz NOT NULL DEFAULT now()
+);

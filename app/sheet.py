@@ -152,6 +152,12 @@ class Sheet:
             self.grid.write(cells)
         return list(waiting.values()), [s for k, s in stuck.items() if k not in waiting]
 
+    def add(self, name: str, website: str) -> None:
+        """Add a company in the first free row below everything else."""
+        columns, _ = self._rows()  # also creates or checks the header
+        number = len(self.grid.read())
+        self.grid.write([(number, columns["Company"], name), (number, columns["Website"], website)])
+
     def contains(self, domain: str) -> bool:
         columns, rows = self._rows()
         return any(_domain(row[columns["Website"]]) == domain for _, row in rows)
@@ -249,6 +255,7 @@ class FakeGrid:
         with self._locked():
             rows = self._load()
             for row, column, text in cells:
+                rows += [[] for _ in range(row + 1 - len(rows))]
                 rows[row] += [""] * (column + 1 - len(rows[row]))
                 rows[row][column] = text
             with self.path.open("w", newline="", encoding="utf-8") as f:

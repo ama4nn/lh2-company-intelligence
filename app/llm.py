@@ -39,6 +39,8 @@ class Reply:
 class LLM:
     def __init__(self, settings: Settings, log: Callable[[str], None] = print, sleep=time.sleep):
         self.settings, self.log, self.sleep = settings, log, sleep
+        # Called with the seconds before a pause, and with 0 after it.
+        self.on_wait: Callable[[float], None] = lambda seconds: None
         self.groq_free_at = 0.0  # when Groq may be used again, on this process's clock
         self.groq_tokens: tuple[float, int] | None = None  # (when seen, tokens left this minute)
 
@@ -59,7 +61,9 @@ class LLM:
                 self.groq_free_at = time.monotonic() + exc.retry_after
                 if number == 1 and exc.retry_after <= MAX_WAIT_SECONDS:
                     self.log(f"      waiting {exc.retry_after:.0f}s, as Groq asked")
+                    self.on_wait(exc.retry_after)
                     self.sleep(exc.retry_after)
+                    self.on_wait(0)
         if self.settings.gemini_api_key:
             for model in self.settings.gemini_models:
                 try:
@@ -80,7 +84,9 @@ class LLM:
         wait = min((needed - available) / refill, MAX_WAIT_SECONDS)
         if wait > 0:
             self.log(f"      pacing: waiting {wait:.0f}s for Groq's per-minute tokens")
+            self.on_wait(wait)
             self.sleep(wait)
+            self.on_wait(0)
 
     def _groq(self, messages, schema, max_output, attempts) -> Reply:
         response = _post(

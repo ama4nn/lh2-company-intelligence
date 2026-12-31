@@ -1,3 +1,11 @@
+# The dashboard is built here; none of the Node tools end up in the final image.
+FROM node:24-slim AS dashboard
+WORKDIR /srv/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
@@ -18,6 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY app ./app
+COPY --from=dashboard /srv/app/web ./app/web
 RUN useradd --create-home --uid 10001 runner
 USER runner
 ENTRYPOINT ["python", "-m", "app.cli"]

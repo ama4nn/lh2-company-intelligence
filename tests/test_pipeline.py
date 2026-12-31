@@ -14,7 +14,10 @@ from app.rubric import WEIGHTS
 from app.sheet import DONE, NEEDS_WEBSITE, PENDING, PROCESSING, QUEUED, Sheet, SheetError
 from app.signals import SignalResult, Snippet
 
-SETTINGS = SimpleNamespace(claim_minutes=10, max_per_run=15)
+SETTINGS = SimpleNamespace(
+    claim_minutes=10, max_per_run=15, daily_additions=2, public_sheet_url="", repo_url="",
+    trigger_token="secret-token", database_url="",  # noqa: S106
+)
 TEXT = "Our hospitals store 40 million patient records"
 
 
@@ -30,9 +33,11 @@ def world(monkeypatch):
     """Counts how often the expensive steps happen."""
     calls = SimpleNamespace(signals=0, llm=0, llm_down=False, during=lambda: None)
 
-    def signals(settings, name, domain, step):
+    def signals(settings, name, domain, progress):
         calls.signals += 1
-        step("checking_sources")
+        progress.step("checking_sources")
+        progress.say("page0", f"Read {domain}")
+        progress.page(f"https://{domain}/", b"jpeg")
         calls.during()
         if domain == "broken.com":
             raise RuntimeError("boom")
@@ -144,8 +149,7 @@ def test_a_crashed_run_is_noticed_and_its_companies_are_picked_up_again(conn, wo
 
 def test_api_starts_one_run_at_a_time_and_protects_the_schedule(conn, world, monkeypatch):
     started, grid = [], MemoryGrid(["Good", "good.com"])
-    settings = SimpleNamespace(trigger_token="secret-token", database_url="")  # noqa: S106
-    monkeypatch.setattr(api.config, "load", lambda: settings)
+    monkeypatch.setattr(api.config, "load", lambda: SETTINGS)
     monkeypatch.setattr(api.runner, "start", lambda s: started.append(1))
     monkeypatch.setattr(api.runner, "open_sheet",
                         lambda s, **_: Sheet(grid))
@@ -293,3 +297,50 @@ def test_a_sort_between_our_read_and_write_repairs_itself(conn, world):
     assert {r[0]: (r[2], r[7]) for r in grid.rows[1:]} == {
         "Alpha": (DONE, "why 2"), "Beta": (DONE, "why 1")}
     assert world.llm == 2  # the saved scores were reused
+
+
+@pytest.fixture
+def client(conn, monkeypatch):
+    client = TestClient(api.app)
+    client.grid, client.started = MemoryGrid(["Good", "good.com"]), []
+    monkeypatch.setattr(api.config, "load", lambda: SETTINGS)
+    monkeypatch.setattr(api.runner, "start", lambda s: client.started.append(1))
+    monkeypatch.setattr(api.runner, "open_sheet", lambda s, **_: Sheet(client.grid))
+    monkeypatch.setattr(live, "view", live.SheetView())
+    api.app.dependency_overrides[api.connection] = lambda: conn
+    yield client
+    api.app.dependency_overrides.clear()
+
+
+def test_visitors_can_add_a_company_up_to_a_daily_limit(conn, world, client):
+    def add(**body):
+        return client.post("/companies", json=body)
+
+    assert add(name="  ").status_code == 422
+    assert add(name="Local", website="http://localhost").status_code == 422
+    assert add(name="Other name", website="www.good.com").json()["already_listed"]
+    assert client.started == []  # none of these cost anything
+
+    assert add(name="=1+1 Corp").json() == {"key": "name:=1+1 corp", "already_listed": False}
+    assert add(name="New", website="new.com").json()["key"] == "new.com"
+    assert client.started == [1]  # the second one joins the run that is already going
+    assert [r[:2] for r in client.grid.rows[2:]] == [["=1+1 Corp", ""], ["New", "new.com"]]
+    assert {c["key"]: c["state"] for c in client.get("/status").json()["companies"]}[
+        "new.com"] in ("new", "queued")
+
+    full = add(name="Third", website="third.com")
+    assert full.status_code == 429 and "limit" in full.json()["detail"]
+    assert client.get("/status").json()["additions_left"] == 0 and len(client.grid.rows) == 4
+
+
+def test_the_live_card_shows_what_the_worker_reports(conn, world, client):
+    seen = []
+    world.during = lambda: seen.append(client.get("/status").json()["live"])
+    go(conn, client.grid)
+    assert seen[0]["key"] == "good.com" and seen[0]["activity"] == [
+        {"topic": "page0", "text": "Read good.com", "status": "ok"}]
+    assert client.get("/screenshots/good.com").content == b"jpeg"
+    status = client.get("/status").json()
+    assert status["live"] is None and status["run"]["summary"]["done"] == 1
+    texts = {r["topic"]: r["text"] for r in db.get_activity(conn, "good.com")}
+    assert texts["quotes"] == "10 of 10 quotes checked word for word and found real"

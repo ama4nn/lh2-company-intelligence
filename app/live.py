@@ -45,7 +45,21 @@ class SheetView:
             self.checked = time.monotonic()
 
 
+    def forget(self) -> None:
+        """Read the Sheet again next time, because we just changed it ourselves."""
+        self.checked = -1e9
+
+
 view = SheetView()
+
+
+def now_working_on(conn, rows: list[dict]) -> dict | None:
+    """The company in progress, with everything the worker has reported about it so far."""
+    row = next((r for r in rows if r["state"] == "in_progress"), None)
+    if not row:
+        return None
+    return {"key": row["key"], "activity": db.get_activity(conn, row["key"]),
+            "screenshot": db.screenshot_info(conn, row["key"])}
 
 
 def companies(conn, settings) -> tuple[list[dict], str | None]:

@@ -12,6 +12,7 @@ def conn():
     if not url:
         pytest.skip("TEST_DATABASE_URL is not set")
     with db.connect(url) as connection:
-        connection.execute("DROP TABLE IF EXISTS verdicts, signals, runs, companies CASCADE")
+        connection.execute("DROP SCHEMA public CASCADE")
+        connection.execute("CREATE SCHEMA public")
         db.migrate(connection)
         yield connection
