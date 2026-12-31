@@ -52,7 +52,7 @@ export function Intro({ isOpen, onOpenChange, links }: {
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Heading className="pr-10 text-3xl font-semibold">
-              Hi LH2 Team, happy New Year to all of you!</Modal.Heading>
+              Hi, Happy New Years to the LH2 Team</Modal.Heading>
             <p className="max-w-2xl text-[15px] leading-snug text-balance text-muted">
               Amaan here. I built this for the Automation Intern task. Give it a company, and it finds
               out whether LH2 should reach out, with quotes as proof.
