@@ -1,17 +1,17 @@
 # Company intelligence for LH2
 
-Add a company to a Google Sheet, or on the dashboard. The pipeline reads public sources, stores what it finds, and
-writes back a verdict: is this company worth LH2's outreach, how sure are we, what is the proof, and
-what should we ask next?
+Add a company to a Google Sheet, or on the dashboard. The pipeline reads public sources, stores what
+it finds, and writes back a verdict: is this company worth LH2's outreach, how sure are we, what is
+the proof, and what should we ask next?
 
 | | |
 |---|---|
 | Live app | https://lh2-web-902432435556.us-central1.run.app |
-| Google Sheet | _to be added_ |
+| Google Sheet | Shared with the LH2 team directly, because anyone with the link can edit it |
 | Demo video | _to be added_ |
 
 > **Status:** live on Google Cloud Run. New rows in the Sheet start by themselves within 2 minutes and
-> are usually finished within 5. The GitHub workflows are written, but have not run yet.
+> are usually finished within 5.
 
 ## What "fit" means
 
@@ -158,6 +158,21 @@ An empty Sheet gets its header row on the first run. To process a row again, cle
 Tests: `uv run pytest`. Set `TEST_DATABASE_URL` to a **throwaway** Postgres to include the database
 tests, because they delete its tables.
 
+## Deploy it
+
+One image, two commands. On Cloud Run, `run` is a job and `serve` is the public service, which starts
+that job when there is work. Any host with Docker works; with `RUNNER=local` the web app does the work
+itself.
+
+| Setting for the service | Value |
+|---|---|
+| `RUNNER` | `cloud_run` |
+| `PIPELINE_JOB` | `projects/PROJECT/locations/REGION/jobs/JOB` |
+| `TRIGGER_TOKEN` | A long random text, the same as in the GitHub secret |
+
+The keys come from Secret Manager. Both run as a service account that can edit the Sheet, so there is
+no key file in the cloud. Cloud Scheduler calls `POST /check` every 2 minutes.
+
 ## GitHub workflows
 
 - [`ci.yml`](.github/workflows/ci.yml): lint, tests on a real Postgres, and a Docker build, on every
@@ -167,8 +182,8 @@ tests, because they delete its tables.
 
 ## Known limits and what I would do next
 
-- **Accuracy is not measured yet.** Twelve companies are being labelled by hand before the AI sees
-  them. The comparison will go here.
+- **Accuracy is not measured yet.** Next step: label 12 companies by hand before the AI sees them, and
+  compare. The command for it exists: `python -m app.cli evaluate labels/my_labels.csv`.
 - **About 35 to 40 companies a day** on Groq's free tier.
 - **News is the weakest signal.** GDELT often refuses requests. A licensed news API would fix it.
 - **Large sites often block bots**, so famous companies can end as `insufficient_evidence`. Official

@@ -3,8 +3,8 @@
 Why the project is built this way. Newest first within each section.
 
 ## Cloud
-- **2026-12-31: Live on Cloud Run.** The billing account was linked, the private test passed on the
-  first try (Innovaccer, 2 min 17 s), and the page went public after that.
+- **2026-12-31: Live on Cloud Run.** The private test passed on the first try (Innovaccer, 2 min
+  17 s), and the page went public after that.
 - **Cost limits.** One small web instance at most, no idle instances, one worker at a time, no
   automatic retries, 30 minutes per run and 60 runs a day. A run with nothing to do starts no worker.
   A budget of 100 rupees a month sends alerts at 25, 50, 90 and 100%. An alert does not stop spending.
@@ -14,12 +14,9 @@ Why the project is built this way. Newest first within each section.
   reads the Sheet at most every 20 seconds, and this way there is no extra secret to protect.
 - **A fresh worker takes 50 to 85 seconds to start.** Keeping one ready all day would cost more than
   the budget, so the dashboard says what is happening instead.
-- **Earlier the same day the cloud test had stopped before step 1.** The read-only checks found that the project has
-  no billing account linked. Cloud Run needs that link, and linking one was not on the approved list.
-  Nothing was enabled or created.
 - **Job for the work, service for the web page.** One Docker image, two commands. The job can run
   for minutes without a web request waiting for it.
-- **No key file in the cloud.** The job will run as the `lh2-sheets` service account.
+- **No key file in the cloud.** Everything runs as the `lh2-sheets` service account.
 
 ## Judging
 - **The model scores, code decides.** The model gives each criterion 0-3 with exact quotes. Code
@@ -54,9 +51,8 @@ Why the project is built this way. Newest first within each section.
 - **The app asks for robots.txt under its own name.** It used to ask as a browser. Instagram answers a
   browser with a normal web page, so the app saw no rules and read a site that forbids automated
   visits. If the rules exist but cannot be read, that now counts as no.
-- **Bot walls are recorded, not bypassed.** The other three signals still run.
+- **Bot walls are recorded, not bypassed.** The other signals still run.
 - **Unsure about a website? Ask.** Judging the wrong company is worse than waiting for a person.
-
 - **News gets 12 seconds in total.** It used to take 15 to 40. If GDELT does not answer in time, news
   is recorded as unavailable, which lowers confidence. The cost: slow but successful answers are lost.
 
@@ -105,7 +101,7 @@ Why the project is built this way. Newest first within each section.
   to start another one.
 - **A run needs a sign of life every 5 minutes.** Otherwise the dashboard would show "in progress"
   for a worker that died.
-- **The dashboard checks every 3 seconds during a run and every 20 seconds otherwise.** It stops in a
+- **The dashboard checks every 2 seconds during a run and every 20 seconds otherwise.** It stops in a
   hidden tab and after 10 idle minutes. Neon's free tier gives about 400 active hours a month, and it
   only sleeps after 5 minutes without queries.
 - **GitHub Actions only starts the pipeline.** Scraping on GitHub's machines would go against its
