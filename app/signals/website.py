@@ -97,7 +97,9 @@ def _collect(browser: Browser, domain: str, started: float, progress: Progress) 
         if problem:
             return SignalResult(KIND, "blocked", error=problem, meta={"http_status": status})
         site_host = (urlsplit(home_url).hostname or domain).removeprefix("www.")
-        robots = _robots(context, home_url)
+        robots, problem = _robots(context, home_url)
+        if problem:
+            return SignalResult(KIND, "blocked", error=problem)
         if not robots.can_fetch("*", home_url):
             return SignalResult(KIND, "blocked", error="robots.txt does not allow the homepage")
 
@@ -202,16 +204,34 @@ def _page_problem(page: Page, status: int) -> str | None:
     return None
 
 
-def _robots(context, home_url: str) -> RobotFileParser:
+def _robots(context, home_url: str) -> tuple[RobotFileParser, str | None]:
+    """The site's rules for automated visits, or why we could not learn them.
+
+    A missing file means there are no rules. A file that exists but cannot be read means no.
+    """
     parser = RobotFileParser()
-    try:
-        response = context.request.get(
-            urljoin(home_url, "/robots.txt"), timeout=8_000, max_redirects=0
-        )
-        parser.parse(response.text().splitlines() if response.status == 200 else [])
-    except PlaywrightError:
-        parser.parse([])  # no readable robots.txt means no stated restrictions
-    return parser
+    parser.parse([])
+    url, problem = urljoin(home_url, "/robots.txt"), ""
+    for _ in range(5):
+        if not host_is_public(urlsplit(url).hostname or ""):  # redirects skip the request guard
+            problem = "it leads to a private address"
+            break
+        try:
+            response = context.request.get(url, timeout=5_000, max_redirects=0)
+        except PlaywrightError as exc:
+            problem = "no answer" if "imeout" in str(exc) else "connection failed"
+            continue
+        problem = f"HTTP {response.status}"
+        if response.status == 200:
+            parser.parse(response.text().splitlines())
+            return parser, None
+        if response.status in (301, 302, 303, 307, 308):
+            url = urljoin(url, response.headers.get("location", ""))
+        elif 400 <= response.status < 500 and response.status not in (401, 403, 429):
+            return parser, None
+        else:
+            break
+    return parser, f"robots.txt could not be read ({problem}), so we did not go further"
 
 
 def _choose_links(page: Page, home_url: str, site_host: str, robots: RobotFileParser) -> list[str]:
