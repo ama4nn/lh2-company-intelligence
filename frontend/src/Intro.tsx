@@ -14,7 +14,7 @@ const STEPS: { title: string; text: string; tools: [name: string, use: string][]
     ["Playwright", "Reads the website in a real browser"],
   ] },
   { title: "Judge it", text: "Fit, confidence and the reasons.", tools: [
-    ["Groq", "Runs the AI model that scores the evidence"],
+    ["Groq", "Scores the evidence with an AI model"],
     ["Gemini", "Takes over when Groq is not available"],
     ["Python", "Checks every quote and sets the verdict"],
   ] },
