@@ -6,6 +6,7 @@ import { AddCompany } from "./AddCompany";
 import { isActive, type Company, type State, type Status } from "./api";
 import { DetailDrawer } from "./DetailDrawer";
 import { FinishCard } from "./FinishCard";
+import { Intro, useIntro } from "./Intro";
 import { LiveCard } from "./LiveCard";
 import { Results } from "./Results";
 import { useStatus } from "./useStatus";
@@ -21,6 +22,7 @@ const appear = {
 export function App() {
   const { status, offline, paused, message, starting, startRun, addCompany } = useStatus();
   const [open, setOpen] = useState<{ key: string; name: string } | null>(null);
+  const [introOpen, setIntroOpen] = useIntro();
   const companies = status?.companies;
   const active = isActive(status?.run);
   // A row with only a name gets its domain as key once the website is found.
@@ -34,11 +36,14 @@ export function App() {
       <Toast.Provider placement="bottom end" />
       <header className="sticky top-0 z-20 border-b border-separator bg-background/75 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-5">
-          <span className="font-semibold tracking-tight">LH2 Company Intelligence</span>
+          <span className="font-semibold tracking-tight">LH2<span className="max-sm:sr-only"> Company Intelligence</span></span>
+          <div className="flex items-center gap-2">
+          <Button size="sm" variant="ghost" onPress={() => setIntroOpen(true)}>Architecture</Button>
           <Button size="sm" variant="secondary" onPress={startRun} isDisabled={!status || active || starting}>
             {active || starting ? <Spinner size="sm" color="current" /> : null}
             {active ? "Running" : starting ? "Starting" : "Run now"}
           </Button>
+          </div>
         </div>
       </header>
 
@@ -86,6 +91,7 @@ export function App() {
 
         <HowItWorks links={status?.links} />
       </main>
+      <Intro isOpen={introOpen} onOpenChange={setIntroOpen} />
       <DetailDrawer name={open?.name ?? null} company={shown} onClose={() => setOpen(null)} />
     </>
   );
