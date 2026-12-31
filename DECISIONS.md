@@ -51,8 +51,9 @@ Why the project is built this way. Newest first within each section.
   and Hacker News are used instead, although they find less.
 - **No Wikidata for website lookup.** It asks automated clients for contact details, and we did not
   want to send personal details to it.
-- **robots.txt that cannot be read means no.** The app used to treat a failed request as "no rules",
-  and so read Instagram, which forbids automated visits. Only a missing file means there are no rules.
+- **The app asks for robots.txt under its own name.** It used to ask as a browser. Instagram answers a
+  browser with a normal web page, so the app saw no rules and read a site that forbids automated
+  visits. If the rules exist but cannot be read, that now counts as no.
 - **Bot walls are recorded, not bypassed.** The other three signals still run.
 - **Unsure about a website? Ask.** Judging the wrong company is worse than waiting for a person.
 

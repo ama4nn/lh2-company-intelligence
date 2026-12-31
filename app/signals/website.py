@@ -10,10 +10,12 @@ import time
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
+import httpx
 from playwright.sync_api import Browser, Page, Route
 from playwright.sync_api import Error as PlaywrightError
 
 from app.config import redact
+from app.http import USER_AGENT
 from app.netguard import host_is_public, is_public_ip
 from app.progress import Progress
 from app.signals import SignalResult, Snippet, github, isolated, jobs
@@ -207,30 +209,41 @@ def _page_problem(page: Page, status: int) -> str | None:
 def _robots(context, home_url: str) -> tuple[RobotFileParser, str | None]:
     """The site's rules for automated visits, or why we could not learn them.
 
-    A missing file means there are no rules. A file that exists but cannot be read means no.
+    We first ask under our own name: Instagram, for example, shows a browser its normal web page
+    instead of the rules. A missing file means there are no rules. A file that exists but cannot be
+    read means no.
     """
+    def as_ourselves(url: str) -> tuple[int, str, str]:
+        r = httpx.get(url, timeout=5, headers={"User-Agent": USER_AGENT})
+        return r.status_code, r.headers.get("location", ""), r.text
+
+    def as_browser(url: str) -> tuple[int, str, str]:
+        r = context.request.get(url, timeout=5_000, max_redirects=0)
+        return r.status, r.headers.get("location", ""), r.text()
+
     parser = RobotFileParser()
     parser.parse([])
-    url, problem = urljoin(home_url, "/robots.txt"), ""
-    for _ in range(5):
-        if not host_is_public(urlsplit(url).hostname or ""):  # redirects skip the request guard
-            problem = "it leads to a private address"
-            break
-        try:
-            response = context.request.get(url, timeout=5_000, max_redirects=0)
-        except PlaywrightError as exc:
-            problem = "no answer" if "imeout" in str(exc) else "connection failed"
-            continue
-        problem = f"HTTP {response.status}"
-        if response.status == 200:
-            parser.parse(response.text().splitlines())
-            return parser, None
-        if response.status in (301, 302, 303, 307, 308):
-            url = urljoin(url, response.headers.get("location", ""))
-        elif 400 <= response.status < 500 and response.status not in (401, 403, 429):
-            return parser, None
-        else:
-            break
+    problem = ""
+    for ask in (as_ourselves, as_browser):
+        url = urljoin(home_url, "/robots.txt")
+        for _ in range(4):
+            if not host_is_public(urlsplit(url).hostname or ""):  # redirects skip the guard
+                return parser, "robots.txt leads to a private address"
+            try:
+                status, location, text = ask(url)
+            except (httpx.HTTPError, PlaywrightError):
+                problem = "no answer"
+                break
+            problem = f"HTTP {status}"
+            if status == 200:
+                parser.parse(text.splitlines())
+                return parser, None
+            if status in (301, 302, 303, 307, 308):
+                url = urljoin(url, location)
+            elif 400 <= status < 500 and status not in (401, 403, 429):
+                return parser, None
+            else:
+                break
     return parser, f"robots.txt could not be read ({problem}), so we did not go further"
 
 
