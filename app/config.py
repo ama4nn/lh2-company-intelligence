@@ -55,7 +55,7 @@ def load() -> Settings:
         sheet_tab=os.getenv("SHEET_TAB", "").strip(),  # empty = the first tab
         runner=os.getenv("RUNNER", "local"),  # local or cloud_run
         # projects/PROJECT/locations/REGION/jobs/NAME
-        cloud_run_job=os.getenv("CLOUD_RUN_JOB", "").strip(),
+        cloud_run_job=os.getenv("PIPELINE_JOB", "").strip(),
         trigger_token=os.getenv("TRIGGER_TOKEN", "").strip(),
         # How many companies the public dashboard may add in 24 hours, in total.
         daily_additions=int(os.getenv("DAILY_ADDITIONS", "20")),
