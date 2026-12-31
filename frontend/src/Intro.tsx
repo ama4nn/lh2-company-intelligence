@@ -1,32 +1,27 @@
 import { Button, Modal } from "@heroui/react";
-import {
-  BrainCircuit, Briefcase, ChevronRight, Database, GitBranch, Globe, LayoutDashboard, Newspaper,
-  Quote, Table2, type LucideIcon,
-} from "lucide-react";
 import { motion } from "motion/react";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 
-type Part = [icon: LucideIcon, name: string, detail: string];
+const STEPS = [
+  { title: "Add a company", text: "Type a name in the Google Sheet, or on this page.",
+    tool: "Google Sheets API",
+    why: "Signs in with a service account, which only sees Sheets shared with it." },
+  { title: "Research it", text: "Its website, job boards, news and GitHub.",
+    tool: "Playwright",
+    why: "A real browser, because many websites show no text until their scripts run." },
+  { title: "Judge it", text: "AI scores the proof, code checks every quote.",
+    tool: "Groq, with Gemini as backup",
+    why: "Free and fast. It answers in a fixed format, so code can check every claim." },
+  { title: "Show the result", text: "Verdict and next question, in the Sheet and here.",
+    tool: "React and HeroUI",
+    why: "Ready-made parts for this page left more time for the pipeline." },
+];
 
-const STEPS: { title: string; parts: Part[] }[] = [
-  { title: "Add a company", parts: [
-    [Table2, "Google Sheet", "Type it in a new row"],
-    [LayoutDashboard, "This page", "Adds the row for you"],
-  ] },
-  { title: "Research it", parts: [
-    [Globe, "Website", "A real browser, Playwright"],
-    [Briefcase, "Job boards", "What they hire for"],
-    [Newspaper, "News", "What changed lately"],
-    [GitBranch, "GitHub", "What they build"],
-  ] },
-  { title: "Judge it", parts: [
-    [BrainCircuit, "AI scores", "Groq, with Gemini as backup"],
-    [Quote, "Code checks", "Quotes must be real, then it sets the verdict"],
-  ] },
-  { title: "Show the result", parts: [
-    [Table2, "Google Sheet", "Verdict, proof, next question"],
-    [LayoutDashboard, "This page", "Live progress and details"],
-  ] },
+const BASE = [
+  ["Python and FastAPI", "Start runs, answer questions and serve this page. Every request is checked."],
+  ["PostgreSQL", "Saves every step, so a stopped run can continue and no company is done twice."],
+  ["Docker", "Packs the app and its browser together, so it runs the same everywhere."],
+  ["GitHub Actions", "Tests every push, and starts a run every 6 hours with nobody clicking."],
 ];
 
 const SEEN = "intro-seen";
@@ -46,17 +41,17 @@ export function Intro({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange:
   return (
     <Modal.Backdrop variant="blur" isOpen={isOpen} onOpenChange={onOpenChange}>
       <Modal.Container scroll="inside" className="sm:w-full sm:p-6">
-        <Modal.Dialog className="p-5 sm:max-w-5xl sm:p-8">
+        <Modal.Dialog className="p-6 sm:max-w-4xl sm:px-10 sm:py-7">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Heading className="pr-10 text-2xl font-semibold sm:text-3xl">
+            <Modal.Heading className="pr-10 text-3xl font-semibold">
               Hello LH2 Team, Amaan here.</Modal.Heading>
-            <p className="max-w-2xl text-base leading-relaxed text-muted">
+            <p className="max-w-2xl text-[15px] leading-snug text-balance text-muted">
               I built this for the Automation Intern task. Give it a company, and it finds out whether
-              LH2 should reach out, with quotes as proof. Here is the whole build in one picture.
+              LH2 should reach out, with quotes as proof.
             </p>
           </Modal.Header>
-          <Modal.Body className="pt-3 text-foreground"><Architecture /></Modal.Body>
+          <Modal.Body className="pt-4 text-foreground"><Architecture /></Modal.Body>
           <Modal.Footer>
             <Button slot="close" className="w-full sm:w-auto">Try it</Button>
           </Modal.Footer>
@@ -66,45 +61,50 @@ export function Intro({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange:
   );
 }
 
+/** One path from top to bottom. The steps appear in reading order, and the line joins them. */
 function Architecture() {
   return (
-    <div className="space-y-3">
-      <ol className="flex flex-col gap-1 lg:flex-row lg:items-stretch">
-        {STEPS.map(({ title, parts }, i) => (
-          <Fragment key={title}>
-            {i > 0 && <li aria-hidden className="grid shrink-0 place-items-center text-accent">
-              <ChevronRight className="size-5 rotate-90 lg:rotate-0" /></li>}
-            <motion.li className="flex min-w-0 flex-1 flex-col rounded-2xl bg-surface-secondary p-3"
-              initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ type: "spring", stiffness: 260, damping: 30, delay: 0.15 + i * 0.12 }}>
-              <h3 className="flex items-center gap-2 px-1 pb-3 font-semibold">
-                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent text-xs text-accent-foreground">{i + 1}</span>
-                {title}
-              </h3>
-              <ul className="grid flex-1 gap-2 sm:max-lg:grid-cols-2">
-                {parts.map(([Icon, name, detail]) => (
-                  <li key={name} className="flex items-center gap-3 rounded-xl bg-surface px-3 py-2.5">
-                    <Icon className="size-5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
-                    <div className="min-w-0"><p className="text-sm font-medium">{name}</p>
-                      <p className="text-xs leading-snug text-muted">{detail}</p></div>
-                  </li>
-                ))}
-              </ul>
-            </motion.li>
-          </Fragment>
+    <>
+      <ol>
+        {STEPS.map(({ title, text, tool, why }, i) => (
+          <motion.li key={title} className="relative flex gap-4 pb-6 last:pb-0 sm:gap-5 md:pb-3.5"
+            initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+            transition={{ type: "spring", stiffness: 260, damping: 30, delay: 0.15 + i * 0.18 }}>
+            {i < STEPS.length - 1 && <motion.span aria-hidden
+              className="absolute top-9 bottom-0 left-[17px] w-0.5 origin-top bg-accent/30"
+              initial={{ scaleY: 0 }} animate={{ scaleY: 1 }}
+              transition={{ duration: 0.25, delay: 0.3 + i * 0.18 }} />}
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-accent font-semibold text-accent-foreground">
+              {i + 1}</span>
+            <div className="grid flex-1 gap-x-10 gap-y-2 md:grid-cols-[1.15fr_1fr]">
+              <div>
+                <h3 className="text-xl leading-8 font-semibold">{title}</h3>
+                <p className="text-[15px] leading-snug">{text}</p>
+              </div>
+              <p className="text-sm leading-snug text-muted md:pt-1.5">
+                <span className="block font-medium text-accent">{tool}</span>{why}</p>
+            </div>
+          </motion.li>
         ))}
       </ol>
-      <motion.div className="flex items-center gap-3 rounded-2xl bg-surface-secondary p-4"
-        initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 260, damping: 30, delay: 0.7 }}>
-        <Database className="size-5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
-        <p className="text-sm"><span className="font-medium">Postgres database</span>
-          <span className="text-muted"> saves every step, so a run that stops can continue where it left off.</span></p>
-      </motion.div>
-      <p className="px-1 text-sm text-muted">
-        Built with Python, FastAPI and React, packed with Docker. GitHub Actions tests it and starts
-        a run every 6 hours.
-      </p>
-    </div>
+      <motion.section className="mt-5 border-t border-separator pt-4" initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }} transition={{ duration: 0.4, delay: 0.95 }}>
+        <h3 className="text-sm font-semibold">What holds it together</h3>
+        <dl className="mt-2 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+          {BASE.map(([name, text]) => (
+            <div key={name}><dt className="text-sm font-medium">{name}</dt>
+              <dd className="mt-0.5 text-[13px] leading-snug text-muted">{text}</dd></div>
+          ))}
+        </dl>
+        <p className="mt-4 text-[13px] leading-snug text-muted">
+          <span className="font-medium text-foreground">Left out on purpose:</span> LangChain. The steps
+          are always the same, so plain code is easier to test and explain.
+          {" "}<span className="font-medium text-foreground">Next:</span> a better news source, a login for
+          adding companies, and checking verdicts against labels made by hand.
+        </p>
+      </motion.section>
+      {/* Fades the last visible line while there is more to scroll to. */}
+      <div aria-hidden className="pointer-events-none sticky bottom-0 h-6 bg-linear-to-t from-overlay to-transparent" />
+    </>
   );
 }
