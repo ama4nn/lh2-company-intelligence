@@ -6,11 +6,12 @@ what should we ask next?
 
 | | |
 |---|---|
-| Live app | _to be added after deployment_ |
+| Live app | https://lh2-web-902432435556.us-central1.run.app |
 | Google Sheet | _to be added_ |
 | Demo video | _to be added_ |
 
-> **Status:** works end to end on a laptop with the real Sheet, database and LLMs. Not deployed yet.
+> **Status:** live on Google Cloud Run. New rows in the Sheet start by themselves within 2 minutes and
+> are usually finished within 5. The GitHub workflows are written, but have not run yet.
 
 ## What "fit" means
 
@@ -41,7 +42,8 @@ Each score from 0 to 3 has a written meaning in [`app/rubric.py`](app/rubric.py)
 ```mermaid
 flowchart LR
   S[Google Sheet] --> W[Worker]
-  G[GitHub schedule] --> A[API and dashboard]
+  C2[Cloud Scheduler, every 2 minutes] --> A[API and dashboard]
+  G[GitHub schedule] --> A
   B[Run now button] --> A
   A --> W
   W --> P[Website, with Playwright] & J[Job boards] & N[News] & H[GitHub]
@@ -145,6 +147,7 @@ An empty Sheet gets its header row on the first run. To process a row again, cle
 |---|---|
 | `POST /runs` | Start a run. Public, at most once a minute |
 | `POST /companies` | Add a company to the Sheet and start a run. Public, 20 a day for all visitors together |
+| `POST /check` | Start a run only if the Sheet has a row that needs one. Called by Cloud Scheduler |
 | `GET /runs/{id}` | Follow a run |
 | `GET /status` | The current or last run, the live step of every company, and the live card |
 | `GET /companies` | All verdicts ever saved, also for companies no longer in the Sheet |
@@ -169,5 +172,6 @@ tests, because they delete its tables.
 - **News is the weakest signal.** GDELT often refuses requests. A licensed news API would fix it.
 - **Large sites often block bots**, so famous companies can end as `insufficient_evidence`. Official
   sources such as company filings would help.
+- **The worker needs about a minute to start**, because Cloud Run starts a fresh one for every run.
 - **Anyone with the link can add companies**, up to the daily limit. A real product would need a login.
 - **Borderline scores can still move** when a company's pages change a lot.

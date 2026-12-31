@@ -5,6 +5,12 @@ import { isActive, screenshotSrc, type Activity, type Status } from "./api";
 import { Clock } from "./Clock";
 import { STAGES } from "./words";
 
+/** What has really happened before the worker reports its first step. */
+const BEFORE: Activity[] = [
+  { topic: "rows", text: "Found the waiting companies in the Sheet", status: "ok" },
+  { topic: "worker", text: "Starting a fresh worker for this run", status: "now" },
+];
+
 const spring = { type: "spring", stiffness: 380, damping: 34 } as const;
 
 export function LiveCard({ status }: { status: Status }) {
@@ -15,6 +21,7 @@ export function LiveCard({ status }: { status: Status }) {
   const next = companies.filter((c) => c.state === "queued" || c.state === "new");
   const finished = Object.values(run.summary).reduce((a, b) => a + b, 0);
   const total = finished + next.length + (company ? 1 : 0);
+  const isStarting = !company && run.status === "queued";
   const stage = STAGES.findIndex((s) => s.steps.includes(company?.step ?? ""));
 
   return (
@@ -27,15 +34,17 @@ export function LiveCard({ status }: { status: Status }) {
           </p>
           <h2 className="mt-1.5 text-2xl font-semibold wrap-anywhere sm:text-3xl" role="status">
             {company ? `Researching ${company.name}`
-              : run.status === "queued" ? "Starting the worker" : "Checking the Sheet"}
+              : isStarting ? "Starting the worker" : "Checking the Sheet"}
           </h2>
           <p className="mt-1 text-sm text-muted">
-            A company usually takes 1–2 minutes. You can leave this page; the work continues.
+            {isStarting ? "This takes about a minute, then the research begins."
+              : "A company usually takes 1–2 minutes."} You can leave this page; the work continues.
           </p>
         </div>
-        {company && (
+        {(company || isStarting) && (
           <p className="text-2xl font-light text-muted sm:text-3xl">
-            <Clock key={company.key} seconds={company.elapsed_seconds ?? 0} />
+            <Clock key={company?.key ?? run.id} seconds={company ? company.elapsed_seconds ?? 0
+              : Math.max(0, Math.round((Date.now() - Date.parse(run.started_at)) / 1000))} />
           </p>
         )}
       </div>
@@ -53,7 +62,7 @@ export function LiveCard({ status }: { status: Status }) {
 
       <div className="grid gap-6 md:grid-cols-2">
         <Browser status={status} reading={stage === 0} isPast={stage > 0} />
-        <Feed key={live?.key} lines={live?.activity ?? []} />
+        <Feed key={live?.key} lines={live?.activity ?? (isStarting ? BEFORE : [])} />
       </div>
 
       {next.length > 0 && (

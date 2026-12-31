@@ -3,7 +3,18 @@
 Why the project is built this way. Newest first within each section.
 
 ## Cloud
-- **2026-12-31: Cloud test stopped before step 1.** The read-only checks found that the project has
+- **2026-12-31: Live on Cloud Run.** The billing account was linked, the private test passed on the
+  first try (Innovaccer, 2 min 17 s), and the page went public after that.
+- **Cost limits.** One small web instance at most, no idle instances, one worker at a time, no
+  automatic retries, 30 minutes per run and 60 runs a day. A run with nothing to do starts no worker.
+  A budget of 100 rupees a month sends alerts at 25, 50, 90 and 100%. An alert does not stop spending.
+- **Cloud Scheduler asks every 2 minutes, but only the Sheet is read.** The database is used once
+  there is a new row, so Neon can sleep. Rows that stay unfinished are tried again after 30 minutes.
+- **`POST /check` has no password.** It can do nothing that the public "Run now" button cannot, it
+  reads the Sheet at most every 20 seconds, and this way there is no extra secret to protect.
+- **A fresh worker takes 50 to 85 seconds to start.** Keeping one ready all day would cost more than
+  the budget, so the dashboard says what is happening instead.
+- **Earlier the same day the cloud test had stopped before step 1.** The read-only checks found that the project has
   no billing account linked. Cloud Run needs that link, and linking one was not on the approved list.
   Nothing was enabled or created.
 - **Job for the work, service for the web page.** One Docker image, two commands. The job can run
@@ -90,9 +101,6 @@ Why the project is built this way. Newest first within each section.
 - **The dashboard checks every 3 seconds during a run and every 20 seconds otherwise.** It stops in a
   hidden tab and after 10 idle minutes. Neon's free tier gives about 400 active hours a month, and it
   only sleeps after 5 minutes without queries.
-- **Planned, not built: how new rows start a run by themselves.** Cloud Scheduler calls the app every
-  2 minutes. The app looks only at the Sheet and starts a run only if there is a new row. Checking the
-  database that often would keep it awake all month, which is more than the free tier allows.
 - **GitHub Actions only starts the pipeline.** Scraping on GitHub's machines would go against its
   terms on serverless use.
 - **Database tests use a throwaway Postgres**, never the real one.

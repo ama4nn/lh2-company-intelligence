@@ -21,7 +21,7 @@ const BASE = [
   ["Python and FastAPI", "Start runs, answer questions and serve this page. Every request is checked."],
   ["PostgreSQL", "Saves every step, so a stopped run can continue and no company is done twice."],
   ["Docker", "Packs the app and its browser together, so it runs the same everywhere."],
-  ["GitHub Actions", "Tests every push, and starts a run every 6 hours with nobody clicking."],
+  ["Google Cloud", "Runs it all, and checks the Sheet for new rows every 2 minutes."],
 ];
 
 const SEEN = "intro-seen";
