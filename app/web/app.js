@@ -22,9 +22,9 @@ function link(url) {
 
 async function api(path, options) {
   const response = await fetch(path, options);
-  const body = await response.json();
+  const body = await response.json().catch(() => ({}));  // a proxy may answer with a web page
   if (!response.ok) {
-    throw Object.assign(new Error(body.detail || "Request failed"),
+    throw Object.assign(new Error(body.detail || "The app did not answer properly. Please try again"),
       { retryAfter: Number(response.headers.get("Retry-After")) });
   }
   return body;
@@ -39,7 +39,7 @@ const STEPS = {
   saving: "Saving to the Sheet",
 };
 const STATES = {
-  queued: "Queued", in_progress: "In progress", waiting: "Waiting for the next run",
+  new: "New", queued: "Queued", in_progress: "In progress", waiting: "Waiting for the next run",
   pending: "Not finished yet", failed: "Failed", needs_website: "Needs a website",
 };
 const SIGNAL_STATUS = {
@@ -87,7 +87,9 @@ function companyRow(c) {
   });
   const known = !c.key.startsWith("name:");
   const cells = c.state === "done" ? [
-    el("td", { className: `verdict ${c.verdict}`, textContent: words(c.verdict) }),
+    el("td", { className: `verdict ${c.verdict}` }, words(c.verdict),
+      c.sheet_verdict === null ? null
+        : el("small", { textContent: `Sheet says: ${words(c.sheet_verdict)}` })),
     el("td", { className: "wide", textContent: words(c.route) }),
     el("td", { className: "num", textContent: Math.round(c.score) }),
     el("td", { className: "num wide", textContent: percent(c.confidence) }),
@@ -100,7 +102,9 @@ function markSelected() {
     "selected", row.querySelector("button").dataset.key === selected?.key));
 }
 
-function render({ run, companies }) {
+function render({ run, companies, sheet_problem: problem }) {
+  $("problem").hidden = !problem;
+  setText("problem", problem ? `${problem}. Until this is fixed, the list may be out of date.` : "");
   if (isActive(run)) startingSoon = false;
   if (!startingSoon) setText("run-status", runText(run, companies));
   $("run").disabled = isActive(run) || startingSoon;
@@ -120,13 +124,16 @@ function render({ run, companies }) {
     if (c) {
       selected = { key: c.key, name: c.name };
       showSelected(c, false);
+    } else if (shownDetail !== "removed") {
+      shownDetail = "removed";
+      $("detail").replaceChildren(el("h2", { textContent: selected.name }), el("p", { textContent:
+        "This company is no longer in the Sheet. Its saved research is reused if you add it again." }));
     }
   }
   markSelected();
 }
 
 function runText(run, companies) {
-  if (!run) return "Add a company to the Sheet, then press Run now.";
   if (isActive(run)) {
     const busy = companies.find((c) => c.state === "in_progress");
     const queued = companies.filter((c) => c.state === "queued").length;
@@ -135,14 +142,20 @@ function runText(run, companies) {
     return `${now}${queued ? `, ${queued} queued` : ""}. A company usually takes 1–2 minutes, `
       + "and results appear here by themselves.";
   }
-  if (run.status === "failed") {
-    return `The last run stopped early (${ago(run.finished_at)}). Press Run now to continue; `
-      + "nothing that was saved is lost.";
+  const fresh = companies.filter((c) => c.state === "new").length;
+  if (run?.status === "failed") {
+    return `The last run stopped early, ${ago(run.finished_at)}: ${run.error}. `
+      + "Nothing that was saved is lost. Press Run now to continue.";
   }
+  if (fresh) {
+    return `${fresh} new ${fresh === 1 ? "company" : "companies"} in the Sheet. Press Run now to start.`;
+  }
+  if (!run) return "Add a company to the Sheet, then press Run now.";
   const s = run.summary;
   const counts = [
     [s.done, "finished"], [(s.pending || 0) + (s.failed || 0), "not finished"],
     [s.needs_website, s.needs_website === 1 ? "needs a website" : "need a website"],
+    [s.removed, "removed from the Sheet"],
   ];
   const parts = counts.filter(([n]) => n).map(([n, label]) => `${n} ${label}`);
   return `Last run, ${ago(run.finished_at)}: ${parts.join(", ") || "no new companies in the Sheet"}.`;

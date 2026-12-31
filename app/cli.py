@@ -35,11 +35,12 @@ def main() -> int:
             if args.command == "evaluate":
                 print(evaluate.run(conn, settings, args.labels, log))
                 return 0
-            grid = (
-                FakeGrid(args.fake_sheet) if args.fake_sheet
-                else GoogleGrid(settings.sheet_id, settings.sheet_tab)
-            )
-            pipeline.run(conn, settings, Sheet(grid), args.trigger, log)
+
+            def open_sheet() -> Sheet:
+                return Sheet(FakeGrid(args.fake_sheet) if args.fake_sheet
+                             else GoogleGrid(settings.sheet_id, settings.sheet_tab))
+
+            pipeline.run(conn, settings, open_sheet, args.trigger, log)
     except Exception as exc:
         print(f"FAILED: {type(exc).__name__}: {config.redact(exc)}")
         return 1

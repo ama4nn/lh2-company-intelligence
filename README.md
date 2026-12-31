@@ -82,7 +82,10 @@ this also works when the worker is a separate Cloud Run job.
 | `NEEDS_WEBSITE` | Please add or correct the website |
 | `FAILED` | Stopped after 3 failed tries. Clear the Status to try again |
 
-Rows added during a run join that run.
+The dashboard lists what is in the Sheet, and checks it every few seconds. Rows added during a run
+join that run, and deleted rows are dropped before they cost a model call. The Company and Website
+columns are yours. The app fills in the rest, so to change a result, clear the Status instead of
+typing over it.
 
 ## When something fails
 
@@ -95,6 +98,9 @@ Rows added during a run join that run.
 | A run crashes | After 5 minutes without a sign of life it counts as failed, and the next run picks up its rows |
 | A news source is slow | After 12 seconds news is recorded as unavailable and the company moves on |
 | The Sheet cannot be written | The verdict is already saved. Only the write is repeated |
+| A finished row is changed to another company | The old result is cleared and the new company is judged |
+| The Sheet is sorted, header included | Rows and header are found again by content, not by position |
+| A column is missing | The dashboard says which one. Nothing saved is lost |
 | The same company is added twice | One record and one LLM call. Both rows get the result |
 
 ## Why these tools
@@ -129,7 +135,7 @@ An empty Sheet gets its header row on the first run. To process a row again, cle
 | `POST /runs` | Start a run. Public, at most once a minute |
 | `GET /runs/{id}` | Follow a run |
 | `GET /status` | The current or last run, and the live step of every company |
-| `GET /companies` | All verdicts |
+| `GET /companies` | All verdicts ever saved, also for companies no longer in the Sheet |
 | `GET /companies/{domain}` | One verdict with its evidence |
 
 Tests: `uv run pytest`. Set `TEST_DATABASE_URL` to a **throwaway** Postgres to include the database

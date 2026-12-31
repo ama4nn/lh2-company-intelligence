@@ -15,6 +15,14 @@ HOST_RE = re.compile(
 )
 
 
+# Pages here describe a company but are not its website. Judging them would judge LinkedIn.
+PROFILE_SITES = (
+    "linkedin.com", "facebook.com", "instagram.com", "x.com", "twitter.com", "youtube.com",
+    "github.com", "wikipedia.org", "crunchbase.com", "glassdoor.com", "indeed.com", "medium.com",
+    "google.com", "apple.com", "linktr.ee", "tracxn.com", "ycombinator.com",
+)
+
+
 class UnsafeTarget(ValueError):
     pass
 
@@ -35,6 +43,8 @@ def normalize_domain(raw: str) -> str:
     host = host.removeprefix("www.")
     if not HOST_RE.match(host):
         raise UnsafeTarget("not a public website domain")
+    if parts.path.strip("/") and any(host == s or host.endswith("." + s) for s in PROFILE_SITES):
+        raise UnsafeTarget(f"it is a page on {host}, not the company's own website")
     return host
 
 

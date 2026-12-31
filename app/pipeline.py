@@ -3,6 +3,7 @@
 Nothing that goes wrong with one company stops the others.
 """
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
@@ -11,16 +12,21 @@ from app import sheet as sh
 from app.browser import open_browser
 from app.config import Settings, redact
 from app.llm import LLM, LLMUnavailable
-from app.sheet import Sheet, Work
+from app.sheet import Sheet, SheetError, Work
 from app.signals import SignalResult, github, isolated, jobs, news, website
 
 MAX_FAILURES = 3
 
 
-def run(conn, settings: Settings, sheet: Sheet, trigger: str, log=print) -> dict:
+class _Removed(Exception):
+    """The row was deleted, or now names another company."""
+
+
+def run(conn, settings: Settings, open_sheet: Callable[[], Sheet], trigger: str, log=print) -> dict:
     db.expire_runs(conn)
     run_id = db.start_run(conn, trigger)
-    counts = {"done": 0, "pending": 0, "failed": 0, "skipped": 0, "needs_website": 0}
+    counts = {"done": 0, "pending": 0, "failed": 0, "skipped": 0, "needs_website": 0,
+              "removed": 0}
 
     def report(message: str) -> None:
         log(message)
@@ -28,9 +34,10 @@ def run(conn, settings: Settings, sheet: Sheet, trigger: str, log=print) -> dict
 
     tried: set[str] = set()
     try:
+        sheet = open_sheet()  # inside the try, so a Sheet that cannot be opened ends the run
         llm = LLM(settings, report)
         # The Sheet is read again after every company, so rows added meanwhile join this run.
-        while len(tried) < settings.max_per_run:
+        for _ in range(settings.max_per_run):
             read_at = db.now(conn)
             waiting = queue_waiting(conn, sheet, run_id, tried)
             report(f"run {run_id}: {len(waiting)} companies waiting")
@@ -52,7 +59,8 @@ def run(conn, settings: Settings, sheet: Sheet, trigger: str, log=print) -> dict
                 continue
             counts[_one(conn, settings, llm, sheet, run_id, company, item, report)] += 1
     except Exception as exc:
-        db.finish_run(conn, run_id, "failed", redact(f"{type(exc).__name__}: {exc}"), counts)
+        reason = str(exc) if isinstance(exc, SheetError) else f"{type(exc).__name__}: {exc}"
+        db.finish_run(conn, run_id, "failed", redact(reason), counts)
         raise
     db.finish_run(conn, run_id, "completed", summary=counts)
     log(f"run {run_id}: finished {counts}")
@@ -61,9 +69,9 @@ def run(conn, settings: Settings, sheet: Sheet, trigger: str, log=print) -> dict
 
 def queue_waiting(conn, sheet: Sheet, run_id: int, tried: set[str]) -> list[Work]:
     """Mark every waiting row as queued, in the Sheet and in the database."""
-    leave_alone = tried | db.busy_domains(conn)
-    waiting, stuck = sheet.find_work(leave_alone)
-    db.save_queue(conn, run_id, waiting, stuck, leave_alone)
+    busy = db.busy_domains(conn)
+    waiting, stuck = sheet.find_work(db.saved_results(conn, MAX_FAILURES), busy, tried)
+    db.save_queue(conn, run_id, waiting, stuck, tried | busy)
     return waiting
 
 
@@ -74,11 +82,15 @@ def _find_domain(conn, sheet: Sheet, run_id: int, item: Work, log) -> Work | str
         sheet.update_nameless(item.name, {"Status": sh.PROCESSING, "Notes": ""})
         domain, note = find_website.find(item.name)
         log(f"      {item.name}: {domain or 'no website'} ({note})")
+        answer = {"Website": domain} if domain else {
+            "Status": sh.NEEDS_WEBSITE, "Notes": note}
+        if not sheet.update_nameless(item.name, answer):
+            # Deleted, or someone typed the website meanwhile. Theirs counts, not our guess.
+            db.leave_queue(conn, item.key)
+            return "removed"
         if not domain:
-            sheet.update_nameless(item.name, {"Status": sh.NEEDS_WEBSITE, "Notes": note})
             db.stop_waiting(conn, item.key, "needs_website", note)
             return "needs_website"
-        sheet.update_nameless(item.name, {"Website": domain})
     except Exception as exc:
         log(f"      {item.name}: lookup failed: {redact(exc, 160)}")
         note = "Looking up the website failed. The next run tries again"
@@ -99,6 +111,8 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
     verdict = None
 
     def step(name: str) -> None:
+        if name == "judging" and _is_gone(sheet, item.domain):
+            raise _Removed  # before spending a model call on it
         db.set_step(conn, run_id, item.key, name)
 
     try:
@@ -107,13 +121,20 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
             log("      verdict was already saved, only the Sheet write is left")
         else:
             step("reading_website")
-            sheet.update(item.domain, {"Status": sh.PROCESSING, "Notes": ""})
+            if not sheet.update(item.domain, {"Status": sh.PROCESSING, "Notes": ""}):
+                raise _Removed
         if not verdict:
             reuse = company["resume_from"] == "judge"
             verdict = assess(conn, settings, llm, run_id, company["id"], item, reuse, log,
                              company["website_source"], step)
         step("saving")
-        sheet.update(item.domain, _verdict_cells(verdict, company["website_source"]))
+        if not sheet.update(item.domain, _verdict_cells(verdict, company["website_source"])):
+            raise _Removed
+    except _Removed:
+        log("      no longer in the Sheet, stopped")
+        db.release(conn, company["id"], run_id, resume_from=None, failed=False)
+        db.leave_queue(conn, item.key)
+        return "removed"
     except LLMUnavailable as exc:
         log(f"      no LLM available, left {sh.PENDING}: {exc}")
         note = ("The free AI models have reached their limit for now. What was collected is saved, "
@@ -127,7 +148,7 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
         if verdict:
             _stop(conn, sheet, item, sh.PENDING, "The verdict is ready, but writing it to the "
                   "Sheet failed. The next run writes it again")
-        elif company["failures"] + 1 >= MAX_FAILURES:
+        elif company["failures"] % MAX_FAILURES + 1 == MAX_FAILURES:  # a retry gets 3 new tries
             _stop(conn, sheet, item, sh.FAILED, f"Stopped after {MAX_FAILURES} failed tries "
                   f"({problem}). To try again, clear the Status in the Sheet")
         else:
@@ -141,6 +162,13 @@ def _one(conn, settings, llm, sheet: Sheet, run_id, company, item: Work, log) ->
     db.leave_queue(conn, item.key)
     log(f"      {verdict['verdict']} / {verdict['route']} / {verdict['score']} saved and synced")
     return "done"
+
+
+def _is_gone(sheet: Sheet, domain: str) -> bool:
+    try:
+        return not sheet.contains(domain)
+    except Exception:  # not knowing is no reason to throw the work away
+        return False
 
 
 def _stop(conn, sheet: Sheet, item: Work, status: str, note: str) -> None:

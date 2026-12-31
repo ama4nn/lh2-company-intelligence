@@ -8,20 +8,20 @@ import pytest
 from fastapi.testclient import TestClient
 from test_sheet import MemoryGrid
 
-from app import api, db, pipeline
+from app import api, db, find_website, live, pipeline, runner
 from app.llm import LLM, LLMUnavailable, Reply
 from app.rubric import WEIGHTS
-from app.sheet import DONE, PENDING, PROCESSING, QUEUED, Sheet
+from app.sheet import DONE, NEEDS_WEBSITE, PENDING, PROCESSING, QUEUED, Sheet, SheetError
 from app.signals import SignalResult, Snippet
 
 SETTINGS = SimpleNamespace(claim_minutes=10, max_per_run=15)
 TEXT = "Our hospitals store 40 million patient records"
 
 
-def reply():
+def reply(number):
     item = {"citations": [{"id": "E1", "quote": TEXT}], "reason": "r", "score": 2}
     answer = {side: {name: item for name in names} for side, names in WEIGHTS.items()}
-    answer |= {"reasoning": "why", "follow_up_question": "what next?"}
+    answer |= {"reasoning": f"why {number}", "follow_up_question": "what next?"}
     return Reply(answer, "groq", "m", {"total": 1}, [])
 
 
@@ -43,7 +43,7 @@ def world(monkeypatch):
         calls.llm += 1
         if calls.llm_down:
             raise LLMUnavailable("limit")
-        return reply()
+        return reply(calls.llm)
 
     monkeypatch.setattr(pipeline, "collect_signals", signals)
     monkeypatch.setattr(LLM, "ask", ask)
@@ -51,7 +51,17 @@ def world(monkeypatch):
 
 
 def go(conn, grid):
-    return pipeline.run(conn, SETTINGS, Sheet(grid), "test", lambda _: None)
+    return pipeline.run(conn, SETTINGS, lambda: Sheet(grid), "test", lambda _: None)
+
+
+def dashboard(conn, grid):
+    live.view = live.SheetView()
+    live.view.sheet = Sheet(grid)
+    return live.companies(conn, SETTINGS)
+
+
+def states(conn, grid):
+    return [(c["key"], c["state"]) for c in dashboard(conn, grid)[0]]
 
 
 def count(conn, table):
@@ -100,7 +110,7 @@ def test_progress_is_visible_from_another_connection_and_new_rows_join_the_run(c
 
     def during():
         with db.connect(os.environ["TEST_DATABASE_URL"]) as other:
-            seen.append([(c["key"], c["state"], c["step"]) for c in db.overview(other)])
+            seen.append([(c["key"], c["state"], c["step"]) for c in dashboard(other, grid)[0]])
         if len(seen) == 1:
             grid.rows.append(["Added", "added.com"] + [""] * 10)
 
@@ -126,19 +136,20 @@ def test_a_crashed_run_is_noticed_and_its_companies_are_picked_up_again(conn, wo
     assert [r[2] for r in grid.rows[1:]] == [PROCESSING, QUEUED]
     conn.execute("UPDATE runs SET started_at = now() - interval '6 min', heartbeat_at = NULL")
     db.expire_runs(conn)
-    assert [api._progress(c)["state"] for c in db.overview(conn)] == ["waiting", "waiting"]
+    assert states(conn, grid) == [("good.com", "waiting"), ("later.com", "waiting")]
     world.during = lambda: None
     assert go(conn, grid)["done"] == 2
     assert db.overview(conn)[0]["state"] == "done"
 
 
 def test_api_starts_one_run_at_a_time_and_protects_the_schedule(conn, world, monkeypatch):
-    started = []
+    started, grid = [], MemoryGrid(["Good", "good.com"])
     settings = SimpleNamespace(trigger_token="secret-token", database_url="")  # noqa: S106
     monkeypatch.setattr(api.config, "load", lambda: settings)
     monkeypatch.setattr(api.runner, "start", lambda s: started.append(1))
     monkeypatch.setattr(api.runner, "open_sheet",
-                        lambda s: Sheet(MemoryGrid(["Good", "good.com"])))
+                        lambda s, **_: Sheet(grid))
+    monkeypatch.setattr(live, "view", live.SheetView())
     api.app.dependency_overrides[api.connection] = lambda: conn
     client = TestClient(api.app)  # not used as a context manager, so startup does not run
     try:
@@ -146,7 +157,7 @@ def test_api_starts_one_run_at_a_time_and_protects_the_schedule(conn, world, mon
         assert client.post("/runs").json() == {**first, "already_running": True}
         status = client.get("/status").json()  # visible before any worker has started
         assert [(c["key"], c["state"]) for c in status["companies"]] == [("good.com", "queued")]
-        go(conn, MemoryGrid(["Good", "good.com"]))  # the worker takes over the queued run
+        go(conn, grid)  # the worker takes over the queued run
         assert client.get(f"/runs/{first['run_id']}").json()["status"] == "completed"
         done = client.get("/status").json()["companies"][0]
         assert (done["state"], done["verdict"]) == ("done", "partial_fit")
@@ -161,3 +172,124 @@ def test_api_starts_one_run_at_a_time_and_protects_the_schedule(conn, world, mon
         assert client.get("/companies/unknown.com").status_code == 404
     finally:
         api.app.dependency_overrides.clear()
+
+
+def test_a_row_deleted_during_the_run_costs_no_llm_call_and_leaves_the_dashboard(conn, world):
+    grid = MemoryGrid(["Good", "good.com"], ["Later", "later.com"])
+    world.during = lambda: grid.rows.pop(1) if len(grid.rows) == 3 else None
+    result = go(conn, grid)
+    assert (result["removed"], result["done"], world.llm) == (1, 1, 1)
+    assert states(conn, grid) == [("later.com", "done")] and count(conn, "queue") == 0
+    grid.rows.append(["Good again", "good.com"] + [""] * 10)
+    assert go(conn, grid)["done"] == 1
+
+
+def test_a_finished_row_that_becomes_another_company_is_judged_again(conn, world):
+    grid = MemoryGrid(["Good", "good.com"])
+    go(conn, grid)
+    grid.rows.append(["Copy", "copy.com", *grid.rows[1][2:]])
+    grid.rows[1][:2] = ["Other", "other.com"]
+    assert states(conn, grid) == [("other.com", "new"), ("copy.com", "new")]
+    assert go(conn, grid)["done"] == 2
+    assert [r[7] for r in grid.rows[1:]] == ["why 2", "why 3"]
+    assert {k for k, _ in states(conn, grid)} == {"other.com", "copy.com"}
+
+
+def test_clearing_the_status_during_the_run_asks_for_another_try(conn, world):
+    grid, cleared = MemoryGrid(["Good", "good.com"], ["Later", "later.com"]), []
+
+    def during():
+        if world.signals == 2:
+            cleared.append(grid.rows[1].__setitem__(2, ""))
+
+    world.during = during
+    assert go(conn, grid)["done"] == 3 and len(cleared) == 1
+    assert [r[2] for r in grid.rows[1:]] == [DONE, DONE]
+
+
+@pytest.mark.parametrize("found", ["wrong.com", None])
+def test_a_website_typed_during_the_lookup_wins_over_our_guess(conn, world, monkeypatch, found):
+    grid = MemoryGrid(["Acme", ""])
+
+    def find(name):
+        grid.rows[1][1] = "right.com"
+        return found, "a guess"
+
+    monkeypatch.setattr(find_website, "find", find)
+    result = go(conn, grid)
+    assert (result["removed"], result["done"]) == (1, 1) and world.llm == 1
+    assert grid.rows[1][1:3] == ["right.com", DONE]
+    assert states(conn, grid) == [("right.com", "done")]
+
+
+def test_the_dashboard_follows_the_sheet_without_a_run(conn, world):
+    grid = MemoryGrid(["Good", "good.com"], ["Gone", "gone.com"])
+    go(conn, grid)
+    del grid.rows[2]
+    grid.rows[1][0], grid.rows[1][3] = "Renamed", "not_fit"
+    grid.rows += [["New", "new.com"] + [""] * 10, ["Bad", "nonsense"] + [""] * 10]
+    before = [list(r) for r in grid.rows]
+    rows, problem = dashboard(conn, grid)
+    assert [(c["name"], c["state"]) for c in rows] == [
+        ("New", "new"), ("Bad", "needs_website"), ("Renamed", "done")]
+    assert rows[2]["verdict"] == "partial_fit" and rows[2]["sheet_verdict"] == "not_fit"
+    assert problem is None and grid.rows == before  # looking changes nothing
+
+
+def test_an_unreadable_sheet_ends_the_run_and_the_list_stays(conn, world, monkeypatch):
+    grid = MemoryGrid(["Good", "good.com"])
+    go(conn, grid)
+    view = live.view = live.SheetView()
+    view.sheet = Sheet(grid)
+    live.companies(conn, SETTINGS)
+    grid.rows[0][5] = "Rating"
+    view.checked = -1e9
+    rows, problem = live.companies(conn, SETTINGS)
+    assert [c["key"] for c in rows] == ["good.com"] and "Score" in problem
+
+    def refuse(settings, **options):
+        raise SheetError("The app is not allowed to edit the Sheet")
+
+    db.request_run(conn, "dashboard", 0)
+    monkeypatch.setattr(runner, "open_sheet", refuse)
+    runner._run_here(SimpleNamespace(database_url=os.environ["TEST_DATABASE_URL"]))
+    run = db.current_run(conn)
+    assert (run["status"], run["error"]) == ("failed", "The app is not allowed to edit the Sheet")
+
+
+def test_a_person_can_retry_a_failed_company(conn, world):
+    grid = MemoryGrid(["Broken", "broken.com"])
+    for _ in range(3):
+        go(conn, grid)
+    assert states(conn, grid) == [("broken.com", "failed")]
+    assert go(conn, grid)["failed"] == 0  # left alone until someone asks
+    grid.rows[1][2] = ""
+    assert go(conn, grid)["failed"] == 1 and grid.rows[1][2] == PENDING
+
+
+def test_a_name_that_cannot_be_found_is_asked_about_once(conn, world, monkeypatch):
+    lookups = []
+    monkeypatch.setattr(find_website, "find", lambda n: lookups.append(n) or (None, "Please add"))
+    grid = MemoryGrid(["Acme", ""])
+    for _ in range(3):
+        go(conn, grid)
+    assert len(lookups) == 1 and grid.rows[1][2] == NEEDS_WEBSITE
+
+
+def test_a_sort_between_our_read_and_write_repairs_itself(conn, world):
+    grid = MemoryGrid(["Beta", "beta.com"], ["Alpha", "alpha.com"])
+    write = grid.write
+
+    def unlucky(cells):
+        if any(text == "why 2" for _, _, text in cells):  # Alpha's verdict lands on Beta's row
+            grid.rows[1:] = [grid.rows[2], grid.rows[1]]
+            grid.write = write
+        write(cells)
+
+    grid.write = unlucky
+    go(conn, grid)
+    assert {r[0]: r[7] for r in grid.rows[1:]} == {"Alpha": "", "Beta": "why 2"}
+    go(conn, grid)
+    assert {r[0]: (r[2], r[7]) for r in grid.rows[1:]} == {
+        "Alpha": (DONE, "why 2"), "Beta": (DONE, "why 1")}
+    assert world.llm == 2  # the saved scores were reused

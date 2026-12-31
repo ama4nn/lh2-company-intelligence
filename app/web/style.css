@@ -42,6 +42,7 @@ tr.selected td { background: color-mix(in srgb, var(--accent) 9%, transparent); 
 .strong_fit { color: var(--good); } .partial_fit { color: var(--mid); }
 .not_fit { color: var(--bad); } .insufficient_evidence { color: var(--quiet); }
 .verdict { font-weight: 600; }
+td { overflow-wrap: anywhere; }
 article { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   padding: 24px; overflow-wrap: anywhere; }
 td.progress small { margin-top: 2px; }

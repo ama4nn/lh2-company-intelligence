@@ -6,6 +6,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.sheet import Saved, squash_spaces
 from app.signals import SignalResult
 
 CRASHED_AFTER = "5 minutes"  # no step takes this long without a sign of life
@@ -103,6 +104,30 @@ def busy_domains(conn) -> set[str]:
     return {r["domain"] for r in rows}
 
 
+def saved_results(conn, max_failures: int) -> Saved:
+    saved = Saved()
+    for r in conn.execute(
+        "SELECT c.domain, v.reasoning FROM verdicts v JOIN companies c ON c.id = v.company_id"
+    ):
+        saved.judged.add(r["domain"])
+        saved.owners.setdefault(squash_spaces(r["reasoning"]), set()).add(r["domain"])
+    failed = conn.execute("SELECT domain FROM companies WHERE failures >= %s", (max_failures,))
+    saved.gave_up = {r["domain"] for r in failed}
+    asked = conn.execute("SELECT key FROM queue WHERE state = 'needs_website'")
+    saved.asked = {r["key"] for r in asked}
+    return saved
+
+
+def last_change(conn):
+    """(now, when a run last changed anything), so the web app knows when to read the Sheet."""
+    row = conn.execute(
+        """SELECT clock_timestamp() AS now, GREATEST(
+             (SELECT max(updated_at) FROM queue), (SELECT max(updated_at) FROM companies),
+             (SELECT max(finished_at) FROM runs)) AS changed"""
+    ).fetchone()
+    return row["now"], row["changed"]
+
+
 def save_queue(conn, run_id: int, waiting, stuck, leave_alone: set[str]) -> None:
     """Make the queue match the Sheet: waiting rows, stuck rows, and nothing that was removed."""
     with conn.transaction():
@@ -125,7 +150,7 @@ def save_queue(conn, run_id: int, waiting, stuck, leave_alone: set[str]) -> None
                    ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, run_id = EXCLUDED.run_id,
                      state = EXCLUDED.state, note = EXCLUDED.note, step = NULL,
                      started_at = NULL, updated_at = now()""",
-                (item.key, item.name, run_id, item.status.lower(), item.note),
+                (item.key, item.name, run_id, item.state, item.note),
             )
 
 
@@ -158,7 +183,7 @@ def leave_queue(conn, key: str) -> None:
 
 
 def overview(conn) -> list[dict]:
-    """Every company the dashboard shows: unfinished ones first, then results, newest first."""
+    """Everything known about every company, whether or not it is still in the Sheet."""
     return conn.execute(
         """WITH latest AS (
              SELECT DISTINCT ON (c.id) c.domain, c.name, v.verdict, v.route, v.score,
@@ -172,10 +197,7 @@ def overview(conn) -> list[dict]:
              l.verdict, l.route, l.score, l.confidence, l.updated_at
            FROM queue q LEFT JOIN runs r ON r.id = q.run_id
              FULL JOIN latest l ON l.domain = q.key
-           ORDER BY array_position(ARRAY['in_progress', 'queued', 'needs_website', 'failed',
-               'pending', 'done'], COALESCE(q.state, 'done')),
-             q.position, l.updated_at DESC, key
-           LIMIT 500"""
+           ORDER BY q.position, l.updated_at DESC, key"""
     ).fetchall()
 
 

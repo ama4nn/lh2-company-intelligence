@@ -56,8 +56,18 @@ Why the project is built this way. Newest first within each section.
   hosted, so moving to another host does not change the pipeline.
 - **Progress is stored in Postgres, not in memory.** The web app and the worker are separate programs
   in the cloud. A `queue` table holds every unfinished company with its real step.
-- **`QUEUED` in the Sheet is only a label.** Any status except `DONE`, `FAILED` and `NEEDS_WEBSITE`
-  counts as waiting, so rows left by a crashed run are picked up without special recovery code.
+- **The Sheet decides what the dashboard lists.** The database only adds progress and evidence.
+  Removed companies disappear from the dashboard, but their research is kept: adding one again needs
+  no new model call if its evidence is the same. `GET /companies` still returns the full history.
+- **One exception: a verdict typed over by hand.** The dashboard keeps the app's own verdict, because
+  its quotes and score belong to that one, and shows "Sheet says: ..." next to it. The app does not
+  overwrite the person's edit unless they ask for a new run.
+- **`DONE` is checked, not trusted.** A row counts as finished only if the database has a verdict for
+  that company and the row's reasoning was not written for another one. This catches rows that were
+  copied, typed over, or hit by a sort at the wrong moment.
+- **Profile pages are refused as websites.** A LinkedIn link would otherwise get LinkedIn judged.
+- **`QUEUED` in the Sheet is only a label.** Unfinished rows are recognised without it, so rows
+  left by a crashed run are picked up without special recovery code.
 - **The Sheet is read again after every company.** Someone who adds a row during a run does not have
   to start another one.
 - **A run needs a sign of life every 5 minutes.** Otherwise the dashboard would show "in progress"

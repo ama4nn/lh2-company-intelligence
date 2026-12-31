@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from app import config, db, pipeline, rubric, runner
+from app import config, db, live, pipeline, rubric, runner
 from app.netguard import UnsafeTarget, normalize_domain
 
 PUBLIC_COOLDOWN_SECONDS = 60
@@ -112,11 +112,11 @@ def start_run(conn: Conn, authorization: Annotated[str | None, Header()] = None)
 
 @app.get("/status")
 def status(conn: Conn) -> dict:
-    """What the dashboard shows: the current or last run, and every company with its progress."""
+    """The current or last run, and every company that is in the Sheet, with its progress."""
     db.expire_runs(conn)
     run = db.current_run(conn)
-    companies = [_progress(r) for r in db.overview(conn)]
-    return {"run": _run(run) if run else None, "companies": companies}
+    rows, problem = live.companies(conn, config.load())
+    return {"run": _run(run) if run else None, "companies": rows, "sheet_problem": problem}
 
 
 @app.get("/runs")
@@ -134,8 +134,9 @@ def run_status(run_id: int, conn: Conn) -> dict:
 
 @app.get("/companies")
 def companies(conn: Conn) -> list[dict]:
+    """Every verdict ever saved, including companies that were removed from the Sheet."""
     return [
-        {**c, "score": float(c["score"]), "confidence": _number(c["confidence"])}
+        {**c, "score": float(c["score"]), "confidence": live.number(c["confidence"])}
         for c in db.list_companies(conn)
     ]
 
@@ -154,7 +155,7 @@ def company(website: str, conn: Conn) -> dict:
     return {
         "name": c["name"], "domain": c["domain"], "website_source": c["website_source"],
         "verdict": v["verdict"], "route": v["route"], "score": float(v["score"]),
-        "confidence": _number(v["confidence"]), "confidence_details": details.get("confidence"),
+        "confidence": live.number(v["confidence"]), "confidence_details": details.get("confidence"),
         "cap_reason": v["cap_reason"], "reasoning": v["reasoning"],
         "follow_up_question": v["follow_up_question"],
         "sides": {
@@ -171,23 +172,6 @@ def company(website: str, conn: Conn) -> dict:
                       "prompt_version": v["prompt_version"], "rubric_version": v["rubric_version"]},
         "updated_at": v["updated_at"],
     }
-
-
-def _number(value) -> float | None:
-    return None if value is None else float(value)
-
-
-def _progress(r: dict) -> dict:
-    row = {k: r[k] for k in ("key", "name", "state", "step", "note", "elapsed_seconds", "verdict",
-                             "route", "updated_at")}
-    row |= {"score": _number(r["score"]), "confidence": _number(r["confidence"])}
-    if r["state"] in ("queued", "in_progress") and not r["run_is_active"]:
-        # Nobody is working on it, so do not pretend. The next run picks it up.
-        row |= {"state": "waiting", "step": None, "elapsed_seconds": None, "note": (
-            "The last run stopped halfway through this company. The next run starts it again"
-            if r["state"] == "in_progress" else
-            "The last run ended before reaching this company. The next run picks it up")}
-    return row
 
 
 def _run(r: dict) -> dict:
